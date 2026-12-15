@@ -70,25 +70,44 @@ class MainActivity : ComponentActivity() {
 fun RKApp() {
     var showOrders by remember { mutableStateOf(false) }
     var showCart by remember { mutableStateOf(false) }
-    val quantities = remember { mutableStateMapOf<String, Int>() }
+    var showCheckout by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = showOrders || showCart) {
-        if (showCart) {
-            showCart = false
-        } else {
-            showOrders = false
+    val selectedQuantities = remember { mutableStateMapOf<String, Int>() }
+    val cartQuantities = remember { mutableStateMapOf<String, Int>() }
+
+    BackHandler(enabled = showOrders || showCart || showCheckout) {
+        when {
+            showCheckout -> showCheckout = false
+            showCart -> {
+                showCart = false
+                showOrders = true
+            }
+            else -> showOrders = false
         }
     }
 
     when {
+        showCheckout -> CheckoutPreviewScreen(
+            onBack = { showCheckout = false }
+        )
         showCart -> CartReviewScreen(
-            quantities = quantities,
-            onBack = { showCart = false }
+            quantities = cartQuantities,
+            onShopMore = {
+                showCart = false
+                showOrders = true
+            },
+            onFinalise = { showCheckout = true }
         )
         showOrders -> MilkOrderScreen(
-            quantities = quantities,
+            quantities = selectedQuantities,
             onBack = { showOrders = false },
-            onContinue = { showCart = true }
+            onContinue = {
+                selectedQuantities.toMap().forEach { (id, quantity) ->
+                    cartQuantities[id] = (cartQuantities[id] ?: 0) + quantity
+                }
+                selectedQuantities.clear()
+                showCart = true
+            }
         )
         else -> RKNandiniHome(onOrderClick = { showOrders = true })
     }
@@ -424,7 +443,7 @@ fun MilkOrderScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = Green),
                 shape = RoundedCornerShape(30.dp)
             ) {
-                Text("Continue", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Add to Cart", fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
 
             Text(
@@ -442,17 +461,12 @@ fun MilkOrderScreen(
 @Composable
 fun CartReviewScreen(
     quantities: Map<String, Int>,
-    onBack: () -> Unit
+    onShopMore: () -> Unit,
+    onFinalise: () -> Unit
 ) {
-    val selectedProducts = products.filter {
-        (quantities[it.id] ?: 0) > 0
-    }
-    val total = selectedProducts.sumOf {
-        it.price * (quantities[it.id] ?: 0)
-    }
-    val itemCount = selectedProducts.sumOf {
-        quantities[it.id] ?: 0
-    }
+    val selectedProducts = products.filter { (quantities[it.id] ?: 0) > 0 }
+    val total = selectedProducts.sumOf { it.price * (quantities[it.id] ?: 0) }
+    val itemCount = selectedProducts.sumOf { quantities[it.id] ?: 0 }
 
     Column(
         modifier = Modifier
@@ -466,16 +480,8 @@ fun CartReviewScreen(
                 .padding(18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onBack) {
-                Text("‹ Back", color = Color.White, fontSize = 17.sp)
-            }
-            Spacer(Modifier.width(12.dp))
-            Text(
-                "Review Your Cart",
-                color = Color.White,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Text("Shopping Cart", color = Color.White, fontSize = 20.sp,
+                fontWeight = FontWeight.Bold)
         }
 
         Column(
@@ -484,17 +490,14 @@ fun CartReviewScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(14.dp)
         ) {
-            Text(
-                "ORDER SUMMARY",
-                color = Navy,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.ExtraBold
-            )
-            Text(
-                "$itemCount packs selected",
-                color = Color.DarkGray,
-                modifier = Modifier.padding(top = 5.dp, bottom = 14.dp)
-            )
+            Text("YOUR SELECTED ITEMS", color = Navy, fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold)
+            Text("$itemCount packs", color = Color.DarkGray,
+                modifier = Modifier.padding(top = 5.dp, bottom = 14.dp))
+
+            if (selectedProducts.isEmpty()) {
+                Text("Your cart is empty.", color = Color.Gray)
+            }
 
             selectedProducts.forEach { product ->
                 val quantity = quantities[product.id] ?: 0
@@ -505,51 +508,27 @@ fun CartReviewScreen(
                         .fillMaxWidth()
                         .padding(bottom = 10.dp),
                     shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = Color.White
-                    )
+                    colors = CardDefaults.cardColors(containerColor = Color.White)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(42.dp)
-                                .background(
-                                    product.color,
-                                    RoundedCornerShape(10.dp)
-                                )
+                                .background(product.color, RoundedCornerShape(10.dp))
                         )
                         Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 12.dp)
+                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
                         ) {
-                            Text(
-                                product.name,
-                                color = Navy,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                product.pack,
-                                color = Color.Gray,
-                                fontSize = 13.sp
-                            )
-                            Text(
-                                "₹${product.price} × $quantity",
-                                color = Color.DarkGray,
-                                fontSize = 13.sp
-                            )
+                            Text(product.name, color = Navy, fontWeight = FontWeight.Bold)
+                            Text(product.pack, color = Color.Gray, fontSize = 13.sp)
+                            Text("₹${product.price} × $quantity",
+                                color = Color.DarkGray, fontSize = 13.sp)
                         }
-                        Text(
-                            "₹$lineTotal",
-                            color = Green,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp
-                        )
+                        Text("₹$lineTotal", color = Green,
+                            fontWeight = FontWeight.Bold, fontSize = 17.sp)
                     }
                 }
             }
@@ -559,34 +538,76 @@ fun CartReviewScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.White)
-                .padding(18.dp)
+                .padding(16.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    "Grand Total",
-                    color = Navy,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    "₹$total",
-                    color = Green,
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
+                Text("Grand Total", color = Navy, fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold)
+                Text("₹$total", color = Green, fontSize = 23.sp,
+                    fontWeight = FontWeight.ExtraBold)
             }
+
+            Spacer(Modifier.height(12.dp))
+
+            OutlinedButton(
+                onClick = onShopMore,
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                enabled = true
+            ) {
+                Text("Shop More")
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Button(
+                onClick = onFinalise,
+                enabled = itemCount > 0,
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Green),
+                shape = RoundedCornerShape(30.dp)
+            ) {
+                Text("Finalise", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+
             Text(
-                "Local cart preview only. No order has been placed.",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp),
-                color = Color.Gray,
-                fontSize = 11.sp,
-                textAlign = TextAlign.Center
+                "Demo cart only. No payment or order has been completed.",
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                color = Color.Gray, fontSize = 11.sp, textAlign = TextAlign.Center
             )
+        }
+    }
+}
+
+@Composable
+fun CheckoutPreviewScreen(onBack: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF5F8FC))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().background(Navy).padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onBack) {
+                Text("‹ Back", color = Color.White, fontSize = 17.sp)
+            }
+            Text("Checkout", color = Color.White, fontSize = 20.sp,
+                fontWeight = FontWeight.Bold)
+        }
+
+        Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
+            Text("Payment options", color = Navy, fontSize = 20.sp,
+                fontWeight = FontWeight.Bold)
+            Text("UPI and Cash payment will be connected in the next development stage.",
+                modifier = Modifier.padding(top = 12.dp),
+                color = Color.DarkGray)
+            Text("No payment has been collected and no bill has been generated.",
+                modifier = Modifier.padding(top = 12.dp),
+                color = Color.Gray, fontSize = 13.sp)
         }
     }
 }
