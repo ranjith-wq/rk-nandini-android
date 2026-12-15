@@ -69,15 +69,28 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun RKApp() {
     var showOrders by remember { mutableStateOf(false) }
+    var showCart by remember { mutableStateOf(false) }
+    val quantities = remember { mutableStateMapOf<String, Int>() }
 
-    BackHandler(enabled = showOrders) {
-        showOrders = false
+    BackHandler(enabled = showOrders || showCart) {
+        if (showCart) {
+            showCart = false
+        } else {
+            showOrders = false
+        }
     }
 
-    if (showOrders) {
-        MilkOrderScreen(onBack = { showOrders = false })
-    } else {
-        RKNandiniHome(onOrderClick = { showOrders = true })
+    when {
+        showCart -> CartReviewScreen(
+            quantities = quantities,
+            onBack = { showCart = false }
+        )
+        showOrders -> MilkOrderScreen(
+            quantities = quantities,
+            onBack = { showOrders = false },
+            onContinue = { showCart = true }
+        )
+        else -> RKNandiniHome(onOrderClick = { showOrders = true })
     }
 }
 
@@ -251,8 +264,11 @@ fun RKNandiniHome(onOrderClick: () -> Unit) {
 }
 
 @Composable
-fun MilkOrderScreen(onBack: () -> Unit) {
-    val quantities = remember { mutableStateMapOf<String, Int>() }
+fun MilkOrderScreen(
+    quantities: MutableMap<String, Int>,
+    onBack: () -> Unit,
+    onContinue: () -> Unit
+) {
 
     val total = products.sumOf {
         it.price * (quantities[it.id] ?: 0)
@@ -402,7 +418,7 @@ fun MilkOrderScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(10.dp))
 
             Button(
-                onClick = {},
+                onClick = onContinue,
                 enabled = itemCount > 0,
                 modifier = Modifier.fillMaxWidth().height(54.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Green),
@@ -414,6 +430,159 @@ fun MilkOrderScreen(onBack: () -> Unit) {
             Text(
                 "Demo selection only. Orders and wallet deductions are not connected yet.",
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                color = Color.Gray,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+
+@Composable
+fun CartReviewScreen(
+    quantities: Map<String, Int>,
+    onBack: () -> Unit
+) {
+    val selectedProducts = products.filter {
+        (quantities[it.id] ?: 0) > 0
+    }
+    val total = selectedProducts.sumOf {
+        it.price * (quantities[it.id] ?: 0)
+    }
+    val itemCount = selectedProducts.sumOf {
+        quantities[it.id] ?: 0
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF5F8FC))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Navy)
+                .padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onBack) {
+                Text("‹ Back", color = Color.White, fontSize = 17.sp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                "Review Your Cart",
+                color = Color.White,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp)
+        ) {
+            Text(
+                "ORDER SUMMARY",
+                color = Navy,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                "$itemCount packs selected",
+                color = Color.DarkGray,
+                modifier = Modifier.padding(top = 5.dp, bottom = 14.dp)
+            )
+
+            selectedProducts.forEach { product ->
+                val quantity = quantities[product.id] ?: 0
+                val lineTotal = product.price * quantity
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color.White
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .background(
+                                    product.color,
+                                    RoundedCornerShape(10.dp)
+                                )
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 12.dp)
+                        ) {
+                            Text(
+                                product.name,
+                                color = Navy,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                product.pack,
+                                color = Color.Gray,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                "₹${product.price} × $quantity",
+                                color = Color.DarkGray,
+                                fontSize = 13.sp
+                            )
+                        }
+                        Text(
+                            "₹$lineTotal",
+                            color = Green,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.White)
+                .padding(18.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "Grand Total",
+                    color = Navy,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "₹$total",
+                    color = Green,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+            Text(
+                "Local cart preview only. No order has been placed.",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
                 color = Color.Gray,
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center
