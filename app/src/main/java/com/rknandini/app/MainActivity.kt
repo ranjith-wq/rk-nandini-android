@@ -9,6 +9,10 @@
 package com.rknandini.app
 
 import android.os.Bundle
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -24,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -96,7 +101,8 @@ fun RKApp() {
 
     when {
         showCheckout -> CheckoutPreviewScreen(
-            onBack = { showCheckout = false }
+            onBack = { showCheckout = false },
+            total = products.sumOf { it.price * (cartQuantities[it.id] ?: 0) }
         )
         showCart -> CartReviewScreen(
             quantities = cartQuantities,
@@ -599,7 +605,9 @@ fun CartReviewScreen(
 }
 
 @Composable
-fun CheckoutPreviewScreen(onBack: () -> Unit) {
+fun CheckoutPreviewScreen(onBack: () -> Unit, total: Int) {
+    val context = LocalContext.current
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -612,23 +620,89 @@ fun CheckoutPreviewScreen(onBack: () -> Unit) {
             TextButton(onClick = onBack) {
                 Text("‹ Back", color = Color.White, fontSize = 17.sp)
             }
-            Text("Checkout", color = Color.White, fontSize = 20.sp,
-                fontWeight = FontWeight.Bold)
+            Text(
+                "Checkout",
+                color = Color.White,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
 
-        Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
-            Text("Payment options", color = Navy, fontSize = 20.sp,
-                fontWeight = FontWeight.Bold)
-            Text("UPI and Cash payment will be connected in the next development stage.",
-                modifier = Modifier.padding(top = 12.dp),
-                color = Color.DarkGray)
-            Text("No payment has been collected and no bill has been generated.",
-                modifier = Modifier.padding(top = 12.dp),
-                color = Color.Gray, fontSize = 13.sp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp)
+        ) {
+            Text(
+                "Payment options",
+                color = Navy,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Text(
+                "Total amount",
+                modifier = Modifier.padding(top = 24.dp),
+                color = Color.DarkGray
+            )
+            Text(
+                "₹$total",
+                modifier = Modifier.padding(top = 6.dp),
+                color = Green,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Button(
+                onClick = {
+                    val paymentUri = Uri.Builder()
+                        .scheme("upi")
+                        .authority("pay")
+                        .appendQueryParameter("pa", "nutsandnoble2025@indianbk")
+                        .appendQueryParameter("pn", "RK NANDINI")
+                        .appendQueryParameter("am", total.toString())
+                        .appendQueryParameter("cu", "INR")
+                        .appendQueryParameter("tn", "RK NANDINI milk order")
+                        .build()
+
+                    val paymentIntent = Intent(Intent.ACTION_VIEW, paymentUri)
+
+                    try {
+                        context.startActivity(
+                            Intent.createChooser(paymentIntent, "Pay with UPI")
+                        )
+                    } catch (e: ActivityNotFoundException) {
+                        Toast.makeText(
+                            context,
+                            "No UPI payment app found on this phone.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                },
+                enabled = total > 0,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 28.dp)
+            ) {
+                Text("Pay Now", fontSize = 18.sp)
+            }
+
+            Text(
+                "Your UPI app will open with the recipient and amount filled in. Review the details and authorise payment in your UPI app.",
+                modifier = Modifier.padding(top = 14.dp),
+                color = Color.DarkGray,
+                fontSize = 13.sp
+            )
+
+            Text(
+                "Payment is not confirmed in RK NANDINI yet. Do not treat the order as paid until the bank confirms the credit.",
+                modifier = Modifier.padding(top = 14.dp),
+                color = Color.Gray,
+                fontSize = 12.sp
+            )
         }
     }
 }
-
 @Composable
 fun ProductTile(name: String, accent: Color) {
     Column(
