@@ -91,10 +91,7 @@ fun RKApp() {
         when {
             showCheckout -> showCheckout = false
             showCart -> returnToProducts()
-            showOrders -> {
-                if (cartQuantities.isNotEmpty()) showCart = true
-                else showOrders = false
-            }
+            showOrders -> showOrders = false
             else -> showOrders = false
         }
     }
@@ -112,12 +109,7 @@ fun RKApp() {
         )
         showOrders -> MilkOrderScreen(
             quantities = selectedQuantities,
-            onBack = {
-                if (cartQuantities.isNotEmpty()) {
-                    showOrders = false
-                    showCart = true
-                } else showOrders = false
-            },
+            onBack = { showOrders = false },
             onContinue = {
                 cartQuantities.clear()
                 selectedQuantities.toMap().forEach { (id, quantity) ->
