@@ -75,12 +75,20 @@ fun RKApp() {
     val selectedQuantities = remember { mutableStateMapOf<String, Int>() }
     val cartQuantities = remember { mutableStateMapOf<String, Int>() }
 
+    val returnToProducts: () -> Unit = {
+        selectedQuantities.clear()
+        cartQuantities.forEach { (id, quantity) -> selectedQuantities[id] = quantity }
+        showCart = false
+        showOrders = true
+    }
+
     BackHandler(enabled = showOrders || showCart || showCheckout) {
         when {
             showCheckout -> showCheckout = false
-            showCart -> {
-                showCart = false
-                showOrders = true
+            showCart -> returnToProducts()
+            showOrders -> {
+                if (cartQuantities.isNotEmpty()) showCart = true
+                else showOrders = false
             }
             else -> showOrders = false
         }
@@ -92,18 +100,22 @@ fun RKApp() {
         )
         showCart -> CartReviewScreen(
             quantities = cartQuantities,
-            onShopMore = {
-                showCart = false
-                showOrders = true
-            },
+            onBack = returnToProducts,
+            onShopMore = returnToProducts,
             onFinalise = { showCheckout = true }
         )
         showOrders -> MilkOrderScreen(
             quantities = selectedQuantities,
-            onBack = { showOrders = false },
+            onBack = {
+                if (cartQuantities.isNotEmpty()) {
+                    showOrders = false
+                    showCart = true
+                } else showOrders = false
+            },
             onContinue = {
+                cartQuantities.clear()
                 selectedQuantities.toMap().forEach { (id, quantity) ->
-                    cartQuantities[id] = (cartQuantities[id] ?: 0) + quantity
+                    if (quantity > 0) cartQuantities[id] = quantity
                 }
                 selectedQuantities.clear()
                 showCart = true
@@ -461,6 +473,7 @@ fun MilkOrderScreen(
 @Composable
 fun CartReviewScreen(
     quantities: Map<String, Int>,
+    onBack: () -> Unit,
     onShopMore: () -> Unit,
     onFinalise: () -> Unit
 ) {
@@ -480,6 +493,10 @@ fun CartReviewScreen(
                 .padding(18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            TextButton(onClick = onBack) {
+                Text("‹ Back", color = Color.White, fontSize = 17.sp)
+            }
+            Spacer(Modifier.width(12.dp))
             Text("Shopping Cart", color = Color.White, fontSize = 20.sp,
                 fontWeight = FontWeight.Bold)
         }
