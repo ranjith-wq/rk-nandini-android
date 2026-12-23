@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import androidx.credentials.CustomCredential
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -154,10 +156,29 @@ fun GoogleAuthScreen() {
                                     .build()
 
                             val result =
-                                credentialManager.getCredential(
-                                    context = context,
-                                    request = request
-                                )
+                                try {
+                                    credentialManager.getCredential(
+                                        context = context,
+                                        request = request
+                                    )
+                                } catch (_: NoCredentialException) {
+                                    val signInOption =
+                                        GetSignInWithGoogleOption.Builder(
+                                            context.getString(
+                                                R.string.default_web_client_id
+                                            )
+                                        ).build()
+
+                                    val signInRequest =
+                                        GetCredentialRequest.Builder()
+                                            .addCredentialOption(signInOption)
+                                            .build()
+
+                                    credentialManager.getCredential(
+                                        context = context,
+                                        request = signInRequest
+                                    )
+                                }
 
                             val credential = result.credential
 
