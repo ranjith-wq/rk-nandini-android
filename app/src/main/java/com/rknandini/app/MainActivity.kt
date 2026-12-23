@@ -8,6 +8,8 @@
 
 package com.rknandini.app
 
+import com.rknandini.app.customers.CustomerMasterScreen
+
 import android.os.Bundle
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -76,6 +78,7 @@ fun RKApp(onSignOut: () -> Unit) {
     var showOrders by remember { mutableStateOf(false) }
     var showCart by remember { mutableStateOf(false) }
     var showCheckout by remember { mutableStateOf(false) }
+    var showCustomers by remember { mutableStateOf(false) }
 
     val selectedQuantities = remember { mutableStateMapOf<String, Int>() }
     val cartQuantities = remember { mutableStateMapOf<String, Int>() }
@@ -87,8 +90,9 @@ fun RKApp(onSignOut: () -> Unit) {
         showOrders = true
     }
 
-    BackHandler(enabled = showOrders || showCart || showCheckout) {
+    BackHandler(enabled = showOrders || showCart || showCheckout || showCustomers) {
         when {
+            showCustomers -> showCustomers = false
             showCheckout -> showCheckout = false
             showCart -> returnToProducts()
             showOrders -> showOrders = false
@@ -97,6 +101,7 @@ fun RKApp(onSignOut: () -> Unit) {
     }
 
     when {
+        showCustomers -> CustomerMasterScreen(onBack = { showCustomers = false })
         showCheckout -> CheckoutPreviewScreen(
             onBack = { showCheckout = false },
             total = products.sumOf { it.price * (cartQuantities[it.id] ?: 0) }
@@ -119,12 +124,20 @@ fun RKApp(onSignOut: () -> Unit) {
                 showCart = true
             }
         )
-        else -> RKNandiniHome(onOrderClick = { showOrders = true }, onSignOut = onSignOut)
+        else -> RKNandiniHome(
+            onOrderClick = { showOrders = true },
+            onSignOut = onSignOut,
+            onCustomerMasterClick = { showCustomers = true }
+        )
     }
 }
 
 @Composable
-fun RKNandiniHome(onOrderClick: () -> Unit, onSignOut: () -> Unit) {
+fun RKNandiniHome(
+    onOrderClick: () -> Unit,
+    onSignOut: () -> Unit,
+    onCustomerMasterClick: () -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -289,7 +302,9 @@ fun RKNandiniHome(onOrderClick: () -> Unit, onSignOut: () -> Unit) {
             BottomItem("⌂", "Home")
             BottomItem("🛒", "Orders")
             BottomItem("▣", "Wallet")
-            BottomItem("☰", "More")
+            TextButton(onClick = onCustomerMasterClick, contentPadding = PaddingValues(0.dp)) {
+                BottomItem("☰", "More")
+            }
         }
     }
 }
