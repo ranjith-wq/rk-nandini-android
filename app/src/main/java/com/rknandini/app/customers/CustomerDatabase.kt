@@ -13,6 +13,11 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(
     DATABASE_VERSION
 ) {
 
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.setForeignKeyConstraintsEnabled(true)
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -28,6 +33,7 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(
             )
             """.trimIndent()
         )
+        createSubscriptionsTable(db)
     }
 
     override fun onUpgrade(
@@ -35,8 +41,86 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(
         oldVersion: Int,
         newVersion: Int
     ) {
-        throw IllegalStateException(
-            "Customer database migration is required: $oldVersion -> $newVersion"
+        if (oldVersion < 2 && newVersion >= 2) {
+            createLegacySubscriptionsTable(db)
+        }
+        if (oldVersion < 3 && newVersion >= 3) {
+            createSubscriptionsTable(db)
+            migrateFamilySubscriptions(db)
+        }
+    }
+
+    private fun createLegacySubscriptionsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_LEGACY_SUBSCRIPTIONS (
+                $COLUMN_SUBSCRIPTION_CUSTOMER_ID INTEGER NOT NULL,
+                $COLUMN_SUBSCRIPTION_FAMILY TEXT NOT NULL,
+                PRIMARY KEY (
+                    $COLUMN_SUBSCRIPTION_CUSTOMER_ID,
+                    $COLUMN_SUBSCRIPTION_FAMILY
+                ),
+                FOREIGN KEY ($COLUMN_SUBSCRIPTION_CUSTOMER_ID)
+                    REFERENCES $TABLE_CUSTOMERS($COLUMN_ID)
+                    ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+    }
+
+    private fun createSubscriptionsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_SUBSCRIPTIONS (
+                $COLUMN_SUBSCRIPTION_CUSTOMER_ID INTEGER NOT NULL,
+                $COLUMN_SUBSCRIPTION_FAMILY TEXT NOT NULL,
+                $COLUMN_SUBSCRIPTION_PRODUCT_ID TEXT NOT NULL,
+                PRIMARY KEY (
+                    $COLUMN_SUBSCRIPTION_CUSTOMER_ID,
+                    $COLUMN_SUBSCRIPTION_PRODUCT_ID
+                ),
+                FOREIGN KEY ($COLUMN_SUBSCRIPTION_CUSTOMER_ID)
+                    REFERENCES $TABLE_CUSTOMERS($COLUMN_ID)
+                    ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+    }
+
+    private fun migrateFamilySubscriptions(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            INSERT OR IGNORE INTO $TABLE_SUBSCRIPTIONS
+                ($COLUMN_SUBSCRIPTION_CUSTOMER_ID,
+                 $COLUMN_SUBSCRIPTION_FAMILY,
+                 $COLUMN_SUBSCRIPTION_PRODUCT_ID)
+            SELECT $COLUMN_SUBSCRIPTION_CUSTOMER_ID, 'blue_milk', 'blue500'
+                FROM $TABLE_LEGACY_SUBSCRIPTIONS WHERE $COLUMN_SUBSCRIPTION_FAMILY = 'blue_milk'
+            UNION ALL
+            SELECT $COLUMN_SUBSCRIPTION_CUSTOMER_ID, 'blue_milk', 'blue1000'
+                FROM $TABLE_LEGACY_SUBSCRIPTIONS WHERE $COLUMN_SUBSCRIPTION_FAMILY = 'blue_milk'
+            UNION ALL
+            SELECT $COLUMN_SUBSCRIPTION_CUSTOMER_ID, 'green_milk', 'green500'
+                FROM $TABLE_LEGACY_SUBSCRIPTIONS WHERE $COLUMN_SUBSCRIPTION_FAMILY = 'green_milk'
+            UNION ALL
+            SELECT $COLUMN_SUBSCRIPTION_CUSTOMER_ID, 'orange_milk', 'orange500'
+                FROM $TABLE_LEGACY_SUBSCRIPTIONS WHERE $COLUMN_SUBSCRIPTION_FAMILY = 'orange_milk'
+            UNION ALL
+            SELECT $COLUMN_SUBSCRIPTION_CUSTOMER_ID, 'orange_milk', 'orange1000'
+                FROM $TABLE_LEGACY_SUBSCRIPTIONS WHERE $COLUMN_SUBSCRIPTION_FAMILY = 'orange_milk'
+            UNION ALL
+            SELECT $COLUMN_SUBSCRIPTION_CUSTOMER_ID, 'purple_milk', 'purple500'
+                FROM $TABLE_LEGACY_SUBSCRIPTIONS WHERE $COLUMN_SUBSCRIPTION_FAMILY = 'purple_milk'
+            UNION ALL
+            SELECT $COLUMN_SUBSCRIPTION_CUSTOMER_ID, 'curd', 'curd500'
+                FROM $TABLE_LEGACY_SUBSCRIPTIONS WHERE $COLUMN_SUBSCRIPTION_FAMILY = 'curd'
+            UNION ALL
+            SELECT $COLUMN_SUBSCRIPTION_CUSTOMER_ID, 'curd', 'curd1000'
+                FROM $TABLE_LEGACY_SUBSCRIPTIONS WHERE $COLUMN_SUBSCRIPTION_FAMILY = 'curd'
+            UNION ALL
+            SELECT $COLUMN_SUBSCRIPTION_CUSTOMER_ID, 'buttermilk', 'buttermilk200'
+                FROM $TABLE_LEGACY_SUBSCRIPTIONS WHERE $COLUMN_SUBSCRIPTION_FAMILY = 'buttermilk'
+            """.trimIndent()
         )
     }
 
@@ -129,6 +213,77 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(
         ) > 0
     }
 
+    fun getCustomerSubscriptions(customerId: Long): Set<String> {
+        require(customerId > 0) { "Invalid customer ID." }
+
+        val subscriptions = mutableSetOf<String>()
+
+        readableDatabase.query(
+            TABLE_SUBSCRIPTIONS,
+            arrayOf(COLUMN_SUBSCRIPTION_PRODUCT_ID),
+            "$COLUMN_SUBSCRIPTION_CUSTOMER_ID = ?",
+            arrayOf(customerId.toString()),
+            null,
+            null,
+            COLUMN_SUBSCRIPTION_PRODUCT_ID
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                subscriptions.add(cursor.getString(0))
+            }
+        }
+
+        return subscriptions
+    }
+
+    fun setCustomerSubscriptions(
+        customerId: Long,
+        productIds: Set<String>
+    ) {
+        require(customerId > 0) { "Invalid customer ID." }
+        require(productIds.all { it in PRODUCT_FAMILY_BY_ID.keys }) {
+            "Invalid product selection."
+        }
+
+        val db = writableDatabase
+        db.beginTransaction()
+
+        try {
+            db.query(
+                TABLE_CUSTOMERS,
+                arrayOf(COLUMN_ID),
+                "$COLUMN_ID = ?",
+                arrayOf(customerId.toString()),
+                null,
+                null,
+                null
+            ).use { cursor ->
+                require(cursor.moveToFirst()) { "Customer not found." }
+            }
+
+            db.delete(
+                TABLE_SUBSCRIPTIONS,
+                "$COLUMN_SUBSCRIPTION_CUSTOMER_ID = ?",
+                arrayOf(customerId.toString())
+            )
+
+            productIds.forEach { productId ->
+                val values = ContentValues().apply {
+                    put(COLUMN_SUBSCRIPTION_CUSTOMER_ID, customerId)
+                    put(
+                        COLUMN_SUBSCRIPTION_FAMILY,
+                        PRODUCT_FAMILY_BY_ID.getValue(productId)
+                    )
+                    put(COLUMN_SUBSCRIPTION_PRODUCT_ID, productId)
+                }
+                db.insertOrThrow(TABLE_SUBSCRIPTIONS, null, values)
+            }
+
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     private fun customerValues(customer: Customer): ContentValues {
         return ContentValues().apply {
             put(COLUMN_NAME, customer.name.trim())
@@ -166,9 +321,27 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DATABASE_NAME = "rk_nandini_customers.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 3
 
         private const val TABLE_CUSTOMERS = "customers"
+        private const val TABLE_LEGACY_SUBSCRIPTIONS = "customer_subscriptions"
+        private const val TABLE_SUBSCRIPTIONS = "customer_subscription_products"
+        private const val COLUMN_SUBSCRIPTION_CUSTOMER_ID = "customer_id"
+        private const val COLUMN_SUBSCRIPTION_FAMILY = "product_family"
+        private const val COLUMN_SUBSCRIPTION_PRODUCT_ID = "product_id"
+        private val PRODUCT_FAMILY_BY_ID = mapOf(
+            "blue500" to "blue_milk",
+            "blue1000" to "blue_milk",
+            "green500" to "green_milk",
+            "orange500" to "orange_milk",
+            "orange1000" to "orange_milk",
+            "purple500" to "purple_milk",
+            "curd500" to "curd",
+            "curd1000" to "curd",
+            "buttermilk200" to "buttermilk",
+            "milk180" to "small_milk"
+        )
+
 
         private const val COLUMN_ID = "customer_id"
         private const val COLUMN_NAME = "name"

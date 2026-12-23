@@ -27,6 +27,10 @@ fun CustomerMasterScreen(onBack: () -> Unit) {
     var editingCustomer by remember { mutableStateOf<Customer?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var updatingCustomerIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var subscriptionCustomer by remember { mutableStateOf<Customer?>(null) }
+    var subscriptionProductIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var loadingSubscriptions by remember { mutableStateOf(false) }
+    var subscriptionLoadFailed by remember { mutableStateOf(false) }
 
     suspend fun refreshCustomers() {
         customers = withContext(Dispatchers.IO) {
@@ -142,12 +146,61 @@ fun CustomerMasterScreen(onBack: () -> Unit) {
                                     }
                                 }
                             },
+                            onSubscriptions = {
+                                subscriptionCustomer = customer
+                                subscriptionProductIds = emptySet()
+                                subscriptionLoadFailed = false
+                                loadingSubscriptions = true
+                                scope.launch {
+                                    try {
+                                        subscriptionProductIds = withContext(Dispatchers.IO) {
+                                            database.getCustomerSubscriptions(customer.customerId)
+                                        }
+                                    } catch (exception: CancellationException) {
+                                        throw exception
+                                    } catch (exception: Exception) {
+                                        subscriptionLoadFailed = true
+                                        message = "Unable to load subscriptions."
+                                    } finally {
+                                        loadingSubscriptions = false
+                                    }
+                                }
+                            },
                             enabled = customer.customerId !in updatingCustomerIds
                         )
                     }
                 }
             }
         }
+    }
+
+    subscriptionCustomer?.let { customer ->
+        SubscriptionDialog(
+            customer = customer,
+            initialProductIds = subscriptionProductIds,
+            loading = loadingSubscriptions,
+            loadFailed = subscriptionLoadFailed,
+            onDismiss = { subscriptionCustomer = null },
+            onSave = { productIds ->
+                if (loadingSubscriptions || subscriptionLoadFailed) {
+                    false
+                } else {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            database.setCustomerSubscriptions(customer.customerId, productIds)
+                        }
+                        subscriptionCustomer = null
+                        message = "Subscriptions saved."
+                        true
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (exception: Exception) {
+                        message = "Unable to save subscriptions."
+                        false
+                    }
+                }
+            }
+        )
     }
 
     if (showForm) {
@@ -186,6 +239,7 @@ private fun CustomerListItem(
     customer: Customer,
     onEdit: () -> Unit,
     onActiveChange: (Boolean) -> Unit,
+    onSubscriptions: () -> Unit,
     enabled: Boolean
 ) {
     Card(
@@ -214,8 +268,16 @@ private fun CustomerListItem(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                TextButton(onClick = onEdit) {
-                    Text("Edit")
+                Row {
+                    TextButton(onClick = onEdit) {
+                        Text("Edit")
+                    }
+                    TextButton(
+                        onClick = onSubscriptions,
+                        enabled = enabled
+                    ) {
+                        Text("Subscriptions")
+                    }
                 }
 
                 Row {
@@ -427,6 +489,108 @@ private fun CustomerFormDialog(
             TextButton(
                 onClick = onDismiss,
                 enabled = !isSaving
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+
+@Composable
+private fun SubscriptionDialog(
+    customer: Customer,
+    initialProductIds: Set<String>,
+    loading: Boolean,
+    loadFailed: Boolean,
+    onDismiss: () -> Unit,
+    onSave: suspend (Set<String>) -> Boolean
+) {
+    val groups = listOf(
+        "Blue Milk" to listOf("blue500" to "500 ml", "blue1000" to "1 L"),
+        "Green Milk" to listOf("green500" to "500 ml"),
+        "Orange Milk" to listOf("orange500" to "500 ml", "orange1000" to "1 L"),
+        "Purple Milk" to listOf("purple500" to "500 ml"),
+        "Curd" to listOf("curd500" to "500 ml", "curd1000" to "1 L"),
+        "Buttermilk" to listOf("buttermilk200" to "200 ml"),
+        "Small Milk" to listOf("milk180" to "180 ml")
+    )
+    var selected by remember(customer.customerId, initialProductIds) {
+        mutableStateOf(initialProductIds)
+    }
+    var saving by remember { mutableStateOf(false) }
+    val dialogScope = rememberCoroutineScope()
+
+    AlertDialog(
+        onDismissRequest = {
+            if (!loading && !saving) onDismiss()
+        },
+        title = {
+            Text("Subscriptions - ${customer.name}")
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (loading) {
+                    CircularProgressIndicator()
+                } else if (loadFailed) {
+                    Text("Unable to load subscriptions. Close and reopen this dialog to retry.")
+                } else {
+                    groups.forEach { (family, packs) ->
+                        Text(
+                            text = family,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        packs.forEach { (productId, packSize) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = productId in selected,
+                                    onCheckedChange = { checked ->
+                                        selected = if (checked) {
+                                            selected + productId
+                                        } else {
+                                            selected - productId
+                                        }
+                                    },
+                                    enabled = !saving
+                                )
+                                Text(packSize)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !loading && !loadFailed && !saving,
+                onClick = {
+                    dialogScope.launch {
+                        saving = true
+                        try {
+                            if (!onSave(selected)) saving = false
+                        } catch (exception: CancellationException) {
+                            saving = false
+                            throw exception
+                        }
+                    }
+                }
+            ) {
+                Text(if (saving) "Saving..." else "Save")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !loading && !saving,
+                onClick = onDismiss
             ) {
                 Text("Cancel")
             }

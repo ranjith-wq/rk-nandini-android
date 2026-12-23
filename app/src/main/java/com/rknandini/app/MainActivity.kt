@@ -9,6 +9,12 @@
 package com.rknandini.app
 
 import com.rknandini.app.customers.CustomerMasterScreen
+import com.rknandini.app.customers.Customer
+import com.rknandini.app.customers.CustomerDatabase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 import android.os.Bundle
 import android.content.ActivityNotFoundException
@@ -62,6 +68,23 @@ private val products = listOf(
     MilkProduct("milk180", "Small Milk", "180 ml", 10, Color(0xFF1689E8))
 )
 
+private fun isValidSubscribedCart(
+    quantities: Map<String, Int>,
+    allowedProductIds: Set<String>
+): Boolean {
+    val hasValidItem = quantities.any { (id, quantity) ->
+        quantity > 0 &&
+            id in allowedProductIds &&
+            products.any { it.id == id }
+    }
+    val containsOnlyValidQuantities = quantities.all { (id, quantity) ->
+        quantity >= 0 &&
+            (quantity == 0 ||
+                (id in allowedProductIds && products.any { it.id == id }))
+    }
+    return hasValidItem && containsOnlyValidQuantities
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,60 +98,300 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun RKApp(onSignOut: () -> Unit) {
+    val context = LocalContext.current
+    val database = remember { CustomerDatabase(context) }
+    val scope = rememberCoroutineScope()
+
     var showOrders by remember { mutableStateOf(false) }
     var showCart by remember { mutableStateOf(false) }
     var showCheckout by remember { mutableStateOf(false) }
     var showCustomers by remember { mutableStateOf(false) }
+    var showCustomerSelection by remember { mutableStateOf(false) }
+
+    var customers by remember { mutableStateOf<List<Customer>>(emptyList()) }
+    var loadingCustomers by remember { mutableStateOf(false) }
+    var customerError by remember { mutableStateOf<String?>(null) }
+    var selectedCustomer by remember { mutableStateOf<Customer?>(null) }
+    var subscribedProductIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var loadingSubscriptions by remember { mutableStateOf(false) }
 
     val selectedQuantities = remember { mutableStateMapOf<String, Int>() }
     val cartQuantities = remember { mutableStateMapOf<String, Int>() }
 
+    LaunchedEffect(database, showCustomers) {
+        if (!showCustomers) {
+            loadingCustomers = true
+            try {
+                customers = withContext(Dispatchers.IO) {
+                    database.getAllCustomers().filter { it.isActive }
+                }
+                customerError = null
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                customerError = "Unable to load customers."
+            } finally {
+                loadingCustomers = false
+            }
+        }
+    }
+
+    DisposableEffect(database) {
+        onDispose { database.close() }
+    }
+
     val returnToProducts: () -> Unit = {
         selectedQuantities.clear()
-        cartQuantities.forEach { (id, quantity) -> selectedQuantities[id] = quantity }
+        cartQuantities.forEach { (id, quantity) ->
+            selectedQuantities[id] = quantity
+        }
         showCart = false
         showOrders = true
     }
 
-    BackHandler(enabled = showOrders || showCart || showCheckout || showCustomers) {
+    BackHandler(
+        enabled = showOrders || showCart || showCheckout ||
+            showCustomers || showCustomerSelection
+    ) {
         when {
             showCustomers -> showCustomers = false
             showCheckout -> showCheckout = false
             showCart -> returnToProducts()
             showOrders -> showOrders = false
-            else -> showOrders = false
+            showCustomerSelection -> showCustomerSelection = false
         }
     }
 
     when {
-        showCustomers -> CustomerMasterScreen(onBack = { showCustomers = false })
+        showCustomers -> CustomerMasterScreen(
+            onBack = { showCustomers = false }
+        )
+
+        showCustomerSelection -> CustomerSelectionScreen(
+            customers = customers,
+            loading = loadingCustomers || loadingSubscriptions,
+            error = customerError,
+            onBack = { showCustomerSelection = false },
+            onSelect = { customer ->
+                scope.launch {
+                    loadingSubscriptions = true
+                    customerError = null
+                    try {
+                        val subscriptions = withContext(Dispatchers.IO) {
+                            database.getCustomerSubscriptions(customer.customerId)
+                        }
+
+                        if (subscriptions.isEmpty()) {
+                            customerError = "No products subscribed for this customer."
+                        } else {
+                            selectedCustomer = customer
+                            subscribedProductIds = subscriptions
+                            selectedQuantities.clear()
+                            cartQuantities.clear()
+                            showCustomerSelection = false
+                            showOrders = true
+                        }
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (exception: Exception) {
+                        customerError = "Unable to load customer subscriptions."
+                    } finally {
+                        loadingSubscriptions = false
+                    }
+                }
+            }
+        )
+
         showCheckout -> CheckoutPreviewScreen(
             onBack = { showCheckout = false },
-            total = products.sumOf { it.price * (cartQuantities[it.id] ?: 0) }
+            quantities = cartQuantities,
+            allowedProductIds = subscribedProductIds,
+            customerName = selectedCustomer?.name.orEmpty()
         )
         showCart -> CartReviewScreen(
             quantities = cartQuantities,
+            allowedProductIds = subscribedProductIds,
+            customerName = selectedCustomer?.name.orEmpty(),
             onBack = returnToProducts,
             onShopMore = returnToProducts,
-            onFinalise = { showCheckout = true }
+            onFinalise = {
+                if (isValidSubscribedCart(cartQuantities, subscribedProductIds)) {
+                    showCheckout = true
+                } else {
+                    Toast.makeText(
+                        context,
+                        "Cart contains invalid or unsubscribed products. Review your cart.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
         )
         showOrders -> MilkOrderScreen(
             quantities = selectedQuantities,
-            onBack = { showOrders = false },
+            allowedProductIds = subscribedProductIds,
+            customerName = selectedCustomer?.name.orEmpty(),
+            onBack = {
+                showOrders = false
+                showCustomerSelection = true
+            },
             onContinue = {
-                cartQuantities.clear()
-                selectedQuantities.toMap().forEach { (id, quantity) ->
-                    if (quantity > 0) cartQuantities[id] = quantity
+                if (!isValidSubscribedCart(selectedQuantities, subscribedProductIds)) {
+                    Toast.makeText(
+                        context,
+                        "Please select valid subscribed products and quantities.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    cartQuantities.clear()
+                    selectedQuantities.toMap().forEach { (id, quantity) ->
+                        if (id in subscribedProductIds && quantity > 0) {
+                            cartQuantities[id] = quantity
+                        }
+                    }
+                    selectedQuantities.clear()
+                    showCart = true
                 }
-                selectedQuantities.clear()
-                showCart = true
             }
         )
         else -> RKNandiniHome(
-            onOrderClick = { showOrders = true },
+            onOrderClick = {
+                customerError = null
+                selectedCustomer = null
+                subscribedProductIds = emptySet()
+                selectedQuantities.clear()
+                cartQuantities.clear()
+                showCustomerSelection = true
+            },
             onSignOut = onSignOut,
             onCustomerMasterClick = { showCustomers = true }
         )
+    }
+}
+
+@Composable
+fun CustomerSelectionScreen(
+    customers: List<Customer>,
+    loading: Boolean,
+    error: String?,
+    onBack: () -> Unit,
+    onSelect: (Customer) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF5F8FC))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Navy)
+                .padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(
+                onClick = onBack,
+                enabled = !loading
+            ) {
+                Text("‹ Back", color = Color.White, fontSize = 17.sp)
+            }
+            Text(
+                "Select Customer",
+                color = Color.White,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp)
+        ) {
+            Text(
+                "ACTIVE CUSTOMERS",
+                color = Navy,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.padding(20.dp)
+                )
+            } else if (customers.isEmpty()) {
+                Text(
+                    "No active customers available.",
+                    modifier = Modifier.padding(top = 18.dp),
+                    color = Color.Gray
+                )
+            }
+
+            customers.forEach { customer ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color.White
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            customer.name,
+                            color = Navy,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp
+                        )
+                        Text(
+                            customer.mobile,
+                            color = Color.DarkGray
+                        )
+
+                        val location = if (
+                            customer.type.name == "APARTMENT"
+                        ) {
+                            listOfNotNull(
+                                customer.apartmentName,
+                                customer.flatNumber
+                            ).joinToString(" • ")
+                        } else {
+                            customer.address.orEmpty()
+                        }
+
+                        if (location.isNotBlank()) {
+                            Text(
+                                location,
+                                color = Color.Gray,
+                                fontSize = 13.sp
+                            )
+                        }
+
+                        Button(
+                            onClick = { onSelect(customer) },
+                            enabled = !loading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Green
+                            )
+                        ) {
+                            Text("Select Customer")
+                        }
+                    }
+                }
+            }
+
+            if (error != null) {
+                Text(
+                    error,
+                    color = Color.Red,
+                    modifier = Modifier.padding(top = 14.dp)
+                )
+            }
+        }
     }
 }
 
@@ -312,15 +575,18 @@ fun RKNandiniHome(
 @Composable
 fun MilkOrderScreen(
     quantities: MutableMap<String, Int>,
+    allowedProductIds: Set<String>,
+    customerName: String,
     onBack: () -> Unit,
     onContinue: () -> Unit
 ) {
-
-    val total = products.sumOf {
+    val availableProducts = products.filter { it.id in allowedProductIds }
+    val total = availableProducts.sumOf {
         it.price * (quantities[it.id] ?: 0)
     }
-
-    val itemCount = quantities.values.sum()
+    val itemCount = availableProducts.sumOf {
+        quantities[it.id] ?: 0
+    }
 
     Column(
         modifier = Modifier
@@ -338,12 +604,19 @@ fun MilkOrderScreen(
                 Text("‹ Back", color = Color.White, fontSize = 17.sp)
             }
             Spacer(Modifier.width(12.dp))
-            Text(
-                "Select Your Products",
-                color = Color.White,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Column {
+                Text(
+                    "Select Your Products",
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Customer: $customerName",
+                    color = Color(0xFFDCE6F2),
+                    fontSize = 12.sp
+                )
+            }
         }
 
         Column(
@@ -365,7 +638,7 @@ fun MilkOrderScreen(
                 modifier = Modifier.padding(top = 5.dp, bottom = 14.dp)
             )
 
-            products.forEach { product ->
+            availableProducts.forEach { product ->
                 val quantity = quantities[product.id] ?: 0
 
                 Card(
@@ -488,13 +761,16 @@ fun MilkOrderScreen(
 @Composable
 fun CartReviewScreen(
     quantities: Map<String, Int>,
+    allowedProductIds: Set<String>,
+    customerName: String,
     onBack: () -> Unit,
     onShopMore: () -> Unit,
     onFinalise: () -> Unit
 ) {
-    val selectedProducts = products.filter { (quantities[it.id] ?: 0) > 0 }
+    val selectedProducts = products.filter { it.id in allowedProductIds && (quantities[it.id] ?: 0) > 0 }
     val total = selectedProducts.sumOf { it.price * (quantities[it.id] ?: 0) }
     val itemCount = selectedProducts.sumOf { quantities[it.id] ?: 0 }
+    val cartIsValid = isValidSubscribedCart(quantities, allowedProductIds)
 
     Column(
         modifier = Modifier
@@ -512,8 +788,12 @@ fun CartReviewScreen(
                 Text("‹ Back", color = Color.White, fontSize = 17.sp)
             }
             Spacer(Modifier.width(12.dp))
-            Text("Shopping Cart", color = Color.White, fontSize = 20.sp,
-                fontWeight = FontWeight.Bold)
+            Column {
+                Text("Shopping Cart", color = Color.White, fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold)
+                Text("Customer: $customerName", color = Color(0xFFDCE6F2),
+                    fontSize = 12.sp)
+            }
         }
 
         Column(
@@ -596,7 +876,7 @@ fun CartReviewScreen(
 
             Button(
                 onClick = onFinalise,
-                enabled = itemCount > 0,
+                enabled = itemCount > 0 && cartIsValid,
                 modifier = Modifier.fillMaxWidth().height(54.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Green),
                 shape = RoundedCornerShape(30.dp)
@@ -614,8 +894,17 @@ fun CartReviewScreen(
 }
 
 @Composable
-fun CheckoutPreviewScreen(onBack: () -> Unit, total: Int) {
+fun CheckoutPreviewScreen(
+    onBack: () -> Unit,
+    quantities: Map<String, Int>,
+    allowedProductIds: Set<String>,
+    customerName: String
+) {
     val context = LocalContext.current
+    val cartIsValid = isValidSubscribedCart(quantities, allowedProductIds)
+    val total = products
+        .filter { it.id in allowedProductIds }
+        .sumOf { it.price * (quantities[it.id] ?: 0) }
 
     Column(
         modifier = Modifier
@@ -629,12 +918,19 @@ fun CheckoutPreviewScreen(onBack: () -> Unit, total: Int) {
             TextButton(onClick = onBack) {
                 Text("‹ Back", color = Color.White, fontSize = 17.sp)
             }
-            Text(
-                "Checkout",
-                color = Color.White,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Column {
+                Text(
+                    "Checkout",
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Customer: $customerName",
+                    color = Color(0xFFDCE6F2),
+                    fontSize = 12.sp
+                )
+            }
         }
 
         Column(
@@ -662,6 +958,15 @@ fun CheckoutPreviewScreen(onBack: () -> Unit, total: Int) {
                 fontWeight = FontWeight.Bold
             )
 
+            if (!cartIsValid) {
+                Text(
+                    "Your cart contains invalid or unsubscribed products. Return to cart and review your selection.",
+                    modifier = Modifier.padding(top = 12.dp),
+                    color = Color.Red,
+                    fontSize = 13.sp
+                )
+            }
+
             Button(
                 onClick = {
                     val paymentUri = Uri.Builder()
@@ -688,7 +993,7 @@ fun CheckoutPreviewScreen(onBack: () -> Unit, total: Int) {
                         ).show()
                     }
                 },
-                enabled = total > 0,
+                enabled = total > 0 && cartIsValid,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 28.dp)
