@@ -13,6 +13,11 @@ import com.rknandini.app.orders.WalletBalance
 import com.rknandini.app.orders.WalletTransaction
 import com.rknandini.app.orders.WalletTransactionType
 import com.rknandini.app.orders.WalletSourceType
+import com.rknandini.app.orders.ProductWalletBalance
+import com.rknandini.app.orders.RechargeRequest
+import com.rknandini.app.orders.RechargeRequestItem
+import com.rknandini.app.orders.RechargeRequestStatus
+import com.rknandini.app.orders.RechargePaymentStatus
 
 class CustomerDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -44,6 +49,7 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(
         createSubscriptionsTable(db)
         createOrderTables(db)
         createWalletTransactionsTable(db)
+        createRechargeAndDailyTables(db)
     }
 
     override fun onUpgrade(
@@ -62,6 +68,135 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(
             createOrderTables(db)
             createWalletTransactionsTable(db)
         }
+        if (oldVersion == 4 && newVersion >= 5) {
+            db.execSQL(
+                "ALTER TABLE wallet_transactions ADD COLUMN product_id TEXT"
+            )
+        }
+        if (oldVersion < 6 && newVersion >= 6) {
+            rebuildWalletTransactionsForV6(db)
+            createRechargeAndDailyTables(db)
+        }
+    }
+
+    private fun rebuildWalletTransactionsForV6(db: SQLiteDatabase) {
+        db.execSQL("DROP TABLE IF EXISTS wallet_transactions_v6")
+        db.execSQL(
+            """
+            CREATE TABLE wallet_transactions_v6 (
+                transaction_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_id INTEGER NOT NULL,
+                product_id TEXT,
+                transaction_type TEXT NOT NULL
+                    CHECK (transaction_type IN ('CREDIT', 'DEBIT')),
+                tokens INTEGER NOT NULL CHECK (tokens > 0),
+                source_type TEXT NOT NULL
+                    CHECK (source_type IN ('OPENING', 'DELIVERY', 'ADJUSTMENT', 'RECHARGE')),
+                source_id INTEGER,
+                idempotency_key TEXT NOT NULL UNIQUE,
+                note TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (customer_id)
+                    REFERENCES customers(customer_id)
+                    ON DELETE RESTRICT
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            INSERT INTO wallet_transactions_v6 (
+                transaction_id, customer_id, product_id,
+                transaction_type, tokens, source_type,
+                source_id, idempotency_key, note, created_at
+            )
+            SELECT
+                transaction_id, customer_id, product_id,
+                transaction_type, tokens, source_type,
+                source_id, idempotency_key, note, created_at
+            FROM wallet_transactions
+            """.trimIndent()
+        )
+
+        db.execSQL("DROP TABLE wallet_transactions")
+        db.execSQL(
+            "ALTER TABLE wallet_transactions_v6 RENAME TO wallet_transactions"
+        )
+
+        // Recreate index and immutable-ledger triggers.
+        createWalletTransactionsTable(db)
+    }
+
+    private fun createRechargeAndDailyTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS recharge_requests (
+                request_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_id INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'SUBMITTED'
+                    CHECK (status IN (
+                        'SUBMITTED', 'APPROVED', 'PAYMENT_PENDING',
+                        'PAID', 'ALLOCATED', 'REJECTED', 'CANCELLED'
+                    )),
+                payment_status TEXT NOT NULL DEFAULT 'PENDING'
+                    CHECK (payment_status IN (
+                        'PENDING', 'CONFIRMED', 'FAILED', 'REFUNDED'
+                    )),
+                idempotency_key TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL,
+                payment_confirmed_at TEXT,
+                allocated_at TEXT,
+                FOREIGN KEY (customer_id)
+                    REFERENCES customers(customer_id)
+                    ON DELETE RESTRICT
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS recharge_request_items (
+                request_item_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                request_id INTEGER NOT NULL,
+                product_id TEXT NOT NULL,
+                product_name TEXT NOT NULL,
+                pack_size TEXT NOT NULL,
+                unit_price INTEGER NOT NULL CHECK (unit_price >= 0),
+                requested_tokens INTEGER NOT NULL CHECK (requested_tokens > 0),
+                allocated_tokens INTEGER NOT NULL DEFAULT 0
+                    CHECK (allocated_tokens >= 0),
+                FOREIGN KEY (request_id)
+                    REFERENCES recharge_requests(request_id)
+                    ON DELETE RESTRICT,
+                UNIQUE (request_id, product_id)
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE INDEX IF NOT EXISTS idx_recharge_customer_created
+            ON recharge_requests(customer_id, created_at)
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS customer_daily_consumption (
+                customer_id INTEGER NOT NULL,
+                product_id TEXT NOT NULL,
+                daily_quantity INTEGER NOT NULL CHECK (daily_quantity > 0),
+                selected_days TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1
+                    CHECK (is_active IN (0, 1)),
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (customer_id, product_id),
+                FOREIGN KEY (customer_id)
+                    REFERENCES customers(customer_id)
+                    ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
     }
 
     private fun createOrderTables(db: SQLiteDatabase) {
@@ -134,11 +269,12 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(
             CREATE TABLE IF NOT EXISTS wallet_transactions (
                 transaction_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 customer_id INTEGER NOT NULL,
+                product_id TEXT,
                 transaction_type TEXT NOT NULL
                     CHECK (transaction_type IN ('CREDIT', 'DEBIT')),
                 tokens INTEGER NOT NULL CHECK (tokens > 0),
                 source_type TEXT NOT NULL
-                    CHECK (source_type IN ('OPENING', 'DELIVERY', 'ADJUSTMENT')),
+                    CHECK (source_type IN ('OPENING', 'DELIVERY', 'ADJUSTMENT', 'RECHARGE')),
                 source_id INTEGER,
                 idempotency_key TEXT NOT NULL UNIQUE,
                 note TEXT,
@@ -413,6 +549,200 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(
     }
 
 
+    fun submitRechargeRequest(
+        customerId: Long,
+        items: List<RechargeRequestItem>,
+        idempotencyKey: String,
+        createdAt: String
+    ): Long {
+        require(customerId > 0) { "Invalid customer ID." }
+        require(items.isNotEmpty()) { "Recharge request must contain items." }
+        require(idempotencyKey.isNotBlank()) { "Idempotency key is required." }
+        require(createdAt.isNotBlank()) { "Creation timestamp is required." }
+        require(items.all { it.productId in PRODUCT_FAMILY_BY_ID }) {
+            "Invalid recharge product."
+        }
+        require(items.map { it.productId }.distinct().size == items.size) {
+            "Duplicate products are not allowed in one recharge request."
+        }
+
+        items.forEach { item ->
+            require(item.productName.isNotBlank()) { "Product name is required." }
+            require(item.packSize.isNotBlank()) { "Pack size is required." }
+            require(item.unitPrice >= 0L) { "Invalid product price." }
+            require(item.requestedTokens > 0L) { "Requested tokens must be positive." }
+            require(item.allocatedTokens == 0L) {
+                "Customers cannot allocate their own tokens."
+            }
+        }
+
+        val db = writableDatabase
+        var newRequestId = -1L
+
+        db.beginTransaction()
+        try {
+            val customerIsActive = db.query(
+                TABLE_CUSTOMERS,
+                arrayOf(COLUMN_ID),
+                "$COLUMN_ID = ? AND $COLUMN_ACTIVE = 1",
+                arrayOf(customerId.toString()),
+                null,
+                null,
+                null
+            ).use { cursor ->
+                cursor.moveToFirst()
+            }
+
+            require(customerIsActive) {
+                "Customer does not exist or is inactive."
+            }
+
+            val requestValues = ContentValues().apply {
+                put("customer_id", customerId)
+                put("idempotency_key", idempotencyKey)
+                put("created_at", createdAt)
+            }
+
+            newRequestId = db.insertOrThrow(
+                "recharge_requests",
+                null,
+                requestValues
+            )
+
+            items.forEach { item ->
+                val itemValues = ContentValues().apply {
+                    put("request_id", newRequestId)
+                    put("product_id", item.productId)
+                    put("product_name", item.productName)
+                    put("pack_size", item.packSize)
+                    put("unit_price", item.unitPrice)
+                    put("requested_tokens", item.requestedTokens)
+                    put("allocated_tokens", 0L)
+                }
+
+                db.insertOrThrow(
+                    "recharge_request_items",
+                    null,
+                    itemValues
+                )
+            }
+
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+
+        return newRequestId
+    }
+
+    fun getCustomerRechargeRequests(customerId: Long): List<RechargeRequest> {
+        require(customerId > 0) { "Invalid customer ID." }
+
+        val db = readableDatabase
+        val requests = mutableListOf<RechargeRequest>()
+
+        db.query(
+            "recharge_requests",
+            null,
+            "customer_id = ?",
+            arrayOf(customerId.toString()),
+            null,
+            null,
+            "created_at DESC, request_id DESC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val requestId = cursor.getLong(
+                    cursor.getColumnIndexOrThrow("request_id")
+                )
+
+                val paymentConfirmedIndex =
+                    cursor.getColumnIndexOrThrow("payment_confirmed_at")
+                val allocatedIndex =
+                    cursor.getColumnIndexOrThrow("allocated_at")
+
+                requests += RechargeRequest(
+                    requestId = requestId,
+                    customerId = customerId,
+                    status = RechargeRequestStatus.valueOf(
+                        cursor.getString(
+                            cursor.getColumnIndexOrThrow("status")
+                        )
+                    ),
+                    paymentStatus = RechargePaymentStatus.valueOf(
+                        cursor.getString(
+                            cursor.getColumnIndexOrThrow("payment_status")
+                        )
+                    ),
+                    idempotencyKey = cursor.getString(
+                        cursor.getColumnIndexOrThrow("idempotency_key")
+                    ),
+                    createdAt = cursor.getString(
+                        cursor.getColumnIndexOrThrow("created_at")
+                    ),
+                    paymentConfirmedAt = if (cursor.isNull(paymentConfirmedIndex)) {
+                        null
+                    } else {
+                        cursor.getString(paymentConfirmedIndex)
+                    },
+                    allocatedAt = if (cursor.isNull(allocatedIndex)) {
+                        null
+                    } else {
+                        cursor.getString(allocatedIndex)
+                    },
+                    items = getRechargeRequestItems(db, requestId)
+                )
+            }
+        }
+
+        return requests
+    }
+
+    private fun getRechargeRequestItems(
+        db: SQLiteDatabase,
+        requestId: Long
+    ): List<RechargeRequestItem> {
+        val items = mutableListOf<RechargeRequestItem>()
+
+        db.query(
+            "recharge_request_items",
+            null,
+            "request_id = ?",
+            arrayOf(requestId.toString()),
+            null,
+            null,
+            "request_item_id ASC"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                items += RechargeRequestItem(
+                    requestItemId = cursor.getLong(
+                        cursor.getColumnIndexOrThrow("request_item_id")
+                    ),
+                    requestId = requestId,
+                    productId = cursor.getString(
+                        cursor.getColumnIndexOrThrow("product_id")
+                    ),
+                    productName = cursor.getString(
+                        cursor.getColumnIndexOrThrow("product_name")
+                    ),
+                    packSize = cursor.getString(
+                        cursor.getColumnIndexOrThrow("pack_size")
+                    ),
+                    unitPrice = cursor.getLong(
+                        cursor.getColumnIndexOrThrow("unit_price")
+                    ),
+                    requestedTokens = cursor.getLong(
+                        cursor.getColumnIndexOrThrow("requested_tokens")
+                    ),
+                    allocatedTokens = cursor.getLong(
+                        cursor.getColumnIndexOrThrow("allocated_tokens")
+                    )
+                )
+            }
+        }
+
+        return items
+    }
+
     fun createOrder(order: Order): Long {
         require(order.customerId > 0) { "Invalid customer ID." }
         require(order.orderId == 0L) { "New order must not have an existing ID." }
@@ -645,6 +975,52 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    fun getProductWalletBalances(customerId: Long): List<ProductWalletBalance> {
+        require(customerId > 0) { "Invalid customer ID." }
+
+        val db = readableDatabase
+        val balances = mutableListOf<ProductWalletBalance>()
+
+        db.rawQuery(
+            """
+            SELECT
+                product_id,
+                COALESCE(SUM(CASE
+                    WHEN transaction_type = 'CREDIT' THEN tokens
+                    ELSE 0
+                END), 0) AS credit_tokens,
+                COALESCE(SUM(CASE
+                    WHEN transaction_type = 'DEBIT' THEN tokens
+                    ELSE 0
+                END), 0) AS debit_tokens
+            FROM wallet_transactions
+            WHERE customer_id = ?
+              AND product_id IS NOT NULL
+            GROUP BY product_id
+            ORDER BY product_id ASC
+            """.trimIndent(),
+            arrayOf(customerId.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                balances.add(
+                    ProductWalletBalance(
+                        productId = cursor.getString(
+                            cursor.getColumnIndexOrThrow("product_id")
+                        ),
+                        creditTokens = cursor.getLong(
+                            cursor.getColumnIndexOrThrow("credit_tokens")
+                        ),
+                        debitTokens = cursor.getLong(
+                            cursor.getColumnIndexOrThrow("debit_tokens")
+                        )
+                    )
+                )
+            }
+        }
+
+        return balances
+    }
+
     fun getWalletTransactions(customerId: Long): List<WalletTransaction> {
         require(customerId > 0) { "Invalid customer ID." }
 
@@ -672,6 +1048,15 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(
                         customerId = cursor.getLong(
                             cursor.getColumnIndexOrThrow("customer_id")
                         ),
+                        productId = if (cursor.isNull(
+                            cursor.getColumnIndexOrThrow("product_id")
+                        )) {
+                            null
+                        } else {
+                            cursor.getString(
+                                cursor.getColumnIndexOrThrow("product_id")
+                            )
+                        },
                         type = WalletTransactionType.valueOf(
                             cursor.getString(
                                 cursor.getColumnIndexOrThrow("transaction_type")
@@ -746,7 +1131,7 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DATABASE_NAME = "rk_nandini_customers.db"
-        private const val DATABASE_VERSION = 4
+        private const val DATABASE_VERSION = 6
 
         private const val TABLE_CUSTOMERS = "customers"
         private const val TABLE_LEGACY_SUBSCRIPTIONS = "customer_subscriptions"

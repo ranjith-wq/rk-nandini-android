@@ -16,6 +16,7 @@ import com.rknandini.app.orders.OrderItem
 import com.rknandini.app.orders.OrderStatus
 import com.rknandini.app.orders.PaymentStatus
 import com.rknandini.app.orders.WalletBalance
+import com.rknandini.app.orders.ProductWalletBalance
 import com.rknandini.app.orders.WalletTransaction
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -125,6 +126,7 @@ fun RKApp(onSignOut: () -> Unit) {
     var customerOrders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var walletBalance by remember { mutableStateOf(WalletBalance(0L, 0L)) }
     var walletTransactions by remember { mutableStateOf<List<WalletTransaction>>(emptyList()) }
+    var productWalletBalances by remember { mutableStateOf<List<ProductWalletBalance>>(emptyList()) }
 
     var customers by remember { mutableStateOf<List<Customer>>(emptyList()) }
     var loadingCustomers by remember { mutableStateOf(false) }
@@ -149,6 +151,7 @@ fun RKApp(onSignOut: () -> Unit) {
         customerOrders = emptyList()
         walletBalance = WalletBalance(0L, 0L)
         walletTransactions = emptyList()
+                productWalletBalances = emptyList()
         selectedCustomer = null
         subscribedProductIds = emptySet()
         selectedQuantities.clear()
@@ -201,6 +204,7 @@ fun RKApp(onSignOut: () -> Unit) {
                 selectedCustomer = null
                 walletBalance = WalletBalance(0L, 0L)
                 walletTransactions = emptyList()
+                productWalletBalances = emptyList()
             }
             showOrderHistory -> {
                 showOrderHistory = false
@@ -253,12 +257,16 @@ fun RKApp(onSignOut: () -> Unit) {
                             showOrderHistory = true
                         } else if (walletMode) {
                             val result = withContext(Dispatchers.IO) {
-                                database.getWalletBalance(customer.customerId) to
-                                    database.getWalletTransactions(customer.customerId)
+                                Triple(
+                                database.getWalletBalance(customer.customerId),
+                                database.getWalletTransactions(customer.customerId),
+                                database.getProductWalletBalances(customer.customerId)
+                            )
                             }
                             selectedCustomer = customer
                             walletBalance = result.first
                             walletTransactions = result.second
+                            productWalletBalances = result.third
                             showCustomerSelection = false
                             showWallet = true
                         } else {
@@ -296,12 +304,14 @@ fun RKApp(onSignOut: () -> Unit) {
             customerName = selectedCustomer?.name.orEmpty(),
             balance = walletBalance,
             transactions = walletTransactions,
+            productBalances = productWalletBalances,
             onBack = {
                 showWallet = false
                 showCustomerSelection = true
                 selectedCustomer = null
                 walletBalance = WalletBalance(0L, 0L)
                 walletTransactions = emptyList()
+                productWalletBalances = emptyList()
             },
             onHome = goHome
         )
@@ -476,6 +486,7 @@ fun RKApp(onSignOut: () -> Unit) {
                 selectedCustomer = null
                 walletBalance = WalletBalance(0L, 0L)
                 walletTransactions = emptyList()
+                productWalletBalances = emptyList()
                 openingOrderHistoryAfterSelection = false
                 openingWalletAfterSelection = true
                 showCustomerSelection = true
@@ -805,6 +816,7 @@ fun WalletScreen(
     customerName: String,
     balance: WalletBalance,
     transactions: List<WalletTransaction>,
+    productBalances: List<ProductWalletBalance>,
     onBack: () -> Unit,
     onHome: () -> Unit
 ) {
@@ -854,14 +866,15 @@ fun WalletScreen(
                 .background(Navy, RoundedCornerShape(20.dp))
                 .padding(20.dp)
         ) {
-            Text("AVAILABLE TOKENS", color = Color(0xFFDCE6F2), fontSize = 13.sp)
+            Text("PRODUCT TOKENS AVAILABLE", color = Color(0xFFDCE6F2), fontSize = 13.sp)
             Text(
-                balance.availableTokens.toString(),
+                productBalances.sumOf { it.availableTokens }.toString(),
                 color = Color.White,
                 fontSize = 36.sp,
                 fontWeight = FontWeight.Bold
             )
             Text("1 token = 1 packet", color = Color(0xFFFFD735), fontSize = 14.sp)
+            Text("Legacy / unallocated tokens are excluded.", color = Color(0xFFDCE6F2), fontSize = 11.sp)
         }
 
         Row(
@@ -876,7 +889,7 @@ fun WalletScreen(
                     .background(Color.White, RoundedCornerShape(14.dp))
                     .padding(14.dp)
             ) {
-                Text("Total credited", color = Color(0xFF64748B), fontSize = 12.sp)
+                Text("Credited (all)", color = Color(0xFF64748B), fontSize = 12.sp)
                 Text(
                     balance.creditTokens.toString(),
                     color = Color(0xFF168A4A),
@@ -890,13 +903,64 @@ fun WalletScreen(
                     .background(Color.White, RoundedCornerShape(14.dp))
                     .padding(14.dp)
             ) {
-                Text("Total debited", color = Color(0xFF64748B), fontSize = 12.sp)
+                Text("Debited (all)", color = Color(0xFF64748B), fontSize = 12.sp)
                 Text(
                     balance.debitTokens.toString(),
                     color = Color(0xFFCC6A24),
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold
                 )
+            }
+        }
+
+        Text(
+            "PRODUCT-WISE TOKEN BALANCE",
+            modifier = Modifier.padding(start = 18.dp, top = 22.dp, bottom = 10.dp),
+            color = Navy,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold
+        )
+        if (productBalances.isEmpty()) {
+            Text(
+                "No product-specific tokens allocated yet.",
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                color = Color(0xFF64748B),
+                fontSize = 13.sp
+            )
+        } else {
+            productBalances.forEach { item ->
+                val product = products.find { it.id == item.productId }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 5.dp)
+                        .background(Color.White, RoundedCornerShape(12.dp))
+                        .padding(14.dp)
+                ) {
+                    Text(
+                        "${product?.name ?: item.productId} • ${product?.pack ?: "Pack not found"}",
+                        color = Navy,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text("Credited", color = Color(0xFF64748B), fontSize = 11.sp)
+                            Text(item.creditTokens.toString(), color = Color(0xFF168A4A), fontWeight = FontWeight.Bold)
+                        }
+                        Column {
+                            Text("Debited", color = Color(0xFF64748B), fontSize = 11.sp)
+                            Text(item.debitTokens.toString(), color = Color(0xFFCC6A24), fontWeight = FontWeight.Bold)
+                        }
+                        Column {
+                            Text("Available", color = Color(0xFF64748B), fontSize = 11.sp)
+                            Text(item.availableTokens.toString(), color = Navy, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
         }
 
@@ -936,6 +1000,16 @@ fun WalletScreen(
                         )
                         Text(
                             transaction.createdAt,
+                            color = Color(0xFF64748B),
+                            fontSize = 11.sp
+                        )
+                        val transactionProduct = products.find { it.id == transaction.productId }
+                        Text(
+                            if (transaction.productId == null) {
+                                "Legacy / Unallocated tokens"
+                            } else {
+                                "${transactionProduct?.name ?: transaction.productId} • ${transactionProduct?.pack ?: "Unknown pack"}"
+                            },
                             color = Color(0xFF64748B),
                             fontSize = 11.sp
                         )
