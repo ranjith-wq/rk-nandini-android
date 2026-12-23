@@ -65,9 +65,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                RKAuthGate { onSignOut ->
-                    RKApp(onSignOut)
-                }
+                RKApp(onSignOut = {})
             }
         }
     }
