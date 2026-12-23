@@ -123,6 +123,7 @@ fun RKApp(onSignOut: () -> Unit) {
     var openingOrderHistoryAfterSelection by remember { mutableStateOf(false) }
     var showWallet by remember { mutableStateOf(false) }
     var openingWalletAfterSelection by remember { mutableStateOf(false) }
+    var showAdminRecharge by remember { mutableStateOf(false) }
     var customerOrders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var walletBalance by remember { mutableStateOf(WalletBalance(0L, 0L)) }
     var walletTransactions by remember { mutableStateOf<List<WalletTransaction>>(emptyList()) }
@@ -148,6 +149,7 @@ fun RKApp(onSignOut: () -> Unit) {
         openingOrderHistoryAfterSelection = false
         showWallet = false
         openingWalletAfterSelection = false
+        showAdminRecharge = false
         customerOrders = emptyList()
         walletBalance = WalletBalance(0L, 0L)
         walletTransactions = emptyList()
@@ -193,10 +195,11 @@ fun RKApp(onSignOut: () -> Unit) {
     }
 
     BackHandler(
-        enabled = showOrders || showCart || showCheckout ||
+        enabled = showOrders || showCart || showCheckout || showAdminRecharge ||
             showCustomers || showCustomerSelection || showOrderHistory || showWallet
     ) {
         when {
+            showAdminRecharge -> showAdminRecharge = false
             showCustomers -> showCustomers = false
             showWallet -> {
                 showWallet = false
@@ -224,6 +227,12 @@ fun RKApp(onSignOut: () -> Unit) {
     }
 
     when {
+        showAdminRecharge -> com.rknandini.app.orders.AdminRechargeScreen(
+            database = database,
+            onBack = { showAdminRecharge = false },
+            onHome = goHome
+        )
+
         showCustomers -> CustomerMasterScreen(
             onBack = { showCustomers = false },
             onHome = goHome
@@ -490,7 +499,8 @@ fun RKApp(onSignOut: () -> Unit) {
                 openingOrderHistoryAfterSelection = false
                 openingWalletAfterSelection = true
                 showCustomerSelection = true
-            }
+            },
+            onAdminRechargeClick = { showAdminRecharge = true }
         )
     }
 }
@@ -632,7 +642,8 @@ fun RKNandiniHome(
     onSignOut: () -> Unit,
     onCustomerMasterClick: () -> Unit,
     onOrderHistoryClick: () -> Unit,
-    onWalletClick: () -> Unit
+    onWalletClick: () -> Unit,
+    onAdminRechargeClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -764,7 +775,7 @@ fun RKNandiniHome(
                 horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 FeatureTile("◷", "Order History", Modifier.weight(1f), onOrderHistoryClick)
-                FeatureTile("🚚", "Delivery Details", Modifier.weight(1f))
+                FeatureTile("₹", "Admin Recharge", Modifier.weight(1f), onAdminRechargeClick)
             }
 
             Row(

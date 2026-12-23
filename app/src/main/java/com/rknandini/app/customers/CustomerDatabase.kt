@@ -635,6 +635,176 @@ class CustomerDatabase(context: Context) : SQLiteOpenHelper(
         return newRequestId
     }
 
+
+    fun getAllRechargeRequests(): List<RechargeRequest> {
+        return getAllCustomers()
+            .flatMap { customer -> getCustomerRechargeRequests(customer.customerId) }
+            .sortedByDescending { it.createdAt }
+    }
+
+    fun approveRechargeRequest(requestId: Long) {
+        require(requestId > 0L) { "Invalid recharge request ID." }
+
+        val values = ContentValues().apply {
+            put("status", RechargeRequestStatus.APPROVED.name)
+        }
+
+        val updated = writableDatabase.update(
+            "recharge_requests",
+            values,
+            "request_id = ? AND status = 'SUBMITTED' AND payment_status = 'PENDING'",
+            arrayOf(requestId.toString())
+        )
+
+        check(updated == 1) {
+            "Recharge request is not awaiting approval."
+        }
+    }
+
+    fun confirmRechargePayment(requestId: Long, confirmedAt: String) {
+        require(requestId > 0L) { "Invalid recharge request ID." }
+        require(confirmedAt.isNotBlank()) { "Payment confirmation timestamp is required." }
+
+        val values = ContentValues().apply {
+            put("status", RechargeRequestStatus.PAID.name)
+            put("payment_status", RechargePaymentStatus.CONFIRMED.name)
+            put("payment_confirmed_at", confirmedAt)
+        }
+
+        val updated = writableDatabase.update(
+            "recharge_requests",
+            values,
+            """request_id = ?
+                AND status IN ('APPROVED', 'PAYMENT_PENDING')
+                AND payment_status = 'PENDING'""".trimIndent(),
+            arrayOf(requestId.toString())
+        )
+
+        check(updated == 1) {
+            "Recharge request is not awaiting payment confirmation."
+        }
+    }
+
+    fun allocateRechargeTokens(
+        requestId: Long,
+        allocations: Map<String, Long>,
+        allocatedAt: String
+    ) {
+        require(requestId > 0L) { "Invalid recharge request ID." }
+        require(allocations.isNotEmpty()) { "Token allocation cannot be empty." }
+        require(allocatedAt.isNotBlank()) { "Allocation timestamp is required." }
+
+        val db = writableDatabase
+        db.beginTransaction()
+
+        try {
+            var customerId = 0L
+            var requestStatus = ""
+            var paymentStatus = ""
+
+            db.query(
+                "recharge_requests",
+                arrayOf("customer_id", "status", "payment_status"),
+                "request_id = ?",
+                arrayOf(requestId.toString()),
+                null,
+                null,
+                null,
+                "1"
+            ).use { cursor ->
+                check(cursor.moveToFirst()) { "Recharge request not found." }
+
+                customerId = cursor.getLong(
+                    cursor.getColumnIndexOrThrow("customer_id")
+                )
+                requestStatus = cursor.getString(
+                    cursor.getColumnIndexOrThrow("status")
+                )
+                paymentStatus = cursor.getString(
+                    cursor.getColumnIndexOrThrow("payment_status")
+                )
+            }
+
+            check(requestStatus == RechargeRequestStatus.PAID.name) {
+                "Payment must be confirmed before token allocation."
+            }
+            check(paymentStatus == RechargePaymentStatus.CONFIRMED.name) {
+                "Recharge payment is not confirmed."
+            }
+
+            val items = getRechargeRequestItems(db, requestId)
+            check(items.isNotEmpty()) { "Recharge request has no items." }
+
+            val expectedProductIds = items.map { it.productId }.toSet()
+            require(allocations.keys == expectedProductIds) {
+                "Allocation must include every requested product exactly once."
+            }
+
+            items.forEach { item ->
+                val tokens = allocations.getValue(item.productId)
+
+                require(tokens > 0L && tokens == item.requestedTokens) {
+                    "Allocation must match the requested quantity for ${item.productId}."
+                }
+
+                val transactionValues = ContentValues().apply {
+                    put("customer_id", customerId)
+                    put("product_id", item.productId)
+                    put("transaction_type", WalletTransactionType.CREDIT.name)
+                    put("tokens", tokens)
+                    put("source_type", WalletSourceType.RECHARGE.name)
+                    put("source_id", requestId)
+                    put("idempotency_key", "recharge:$requestId:${item.productId}")
+                    put("note", "Recharge token allocation: ${item.productName} ${item.packSize}")
+                    put("created_at", allocatedAt)
+                }
+
+                db.insertOrThrow(
+                    "wallet_transactions",
+                    null,
+                    transactionValues
+                )
+
+                val itemValues = ContentValues().apply {
+                    put("allocated_tokens", tokens)
+                }
+
+                val updatedItem = db.update(
+                    "recharge_request_items",
+                    itemValues,
+                    "request_id = ? AND product_id = ? AND allocated_tokens = 0",
+                    arrayOf(requestId.toString(), item.productId)
+                )
+
+                check(updatedItem == 1) {
+                    "Recharge item was already allocated or changed."
+                }
+            }
+
+            val requestValues = ContentValues().apply {
+                put("status", RechargeRequestStatus.ALLOCATED.name)
+                put("allocated_at", allocatedAt)
+            }
+
+            val updatedRequest = db.update(
+                "recharge_requests",
+                requestValues,
+                """request_id = ?
+                    AND status = 'PAID'
+                    AND payment_status = 'CONFIRMED'""".trimIndent(),
+                arrayOf(requestId.toString())
+            )
+
+            check(updatedRequest == 1) {
+                "Recharge request allocation state changed."
+            }
+
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun getCustomerRechargeRequests(customerId: Long): List<RechargeRequest> {
         require(customerId > 0) { "Invalid customer ID." }
 
