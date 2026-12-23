@@ -65,14 +65,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                RKApp()
+                RKAuthGate { onSignOut ->
+                    RKApp(onSignOut)
+                }
             }
         }
     }
 }
 
 @Composable
-fun RKApp() {
+fun RKApp(onSignOut: () -> Unit) {
     var showOrders by remember { mutableStateOf(false) }
     var showCart by remember { mutableStateOf(false) }
     var showCheckout by remember { mutableStateOf(false) }
@@ -119,12 +121,12 @@ fun RKApp() {
                 showCart = true
             }
         )
-        else -> RKNandiniHome(onOrderClick = { showOrders = true })
+        else -> RKNandiniHome(onOrderClick = { showOrders = true }, onSignOut = onSignOut)
     }
 }
 
 @Composable
-fun RKNandiniHome(onOrderClick: () -> Unit) {
+fun RKNandiniHome(onOrderClick: () -> Unit, onSignOut: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -149,7 +151,9 @@ fun RKNandiniHome(onOrderClick: () -> Unit) {
                     fontSize = 25.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
-                Text("●", color = Navy, fontSize = 28.sp)
+                TextButton(onClick = onSignOut) {
+                    Text("Sign out", color = Navy)
+                }
             }
 
             Image(

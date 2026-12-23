@@ -6,3 +6,4 @@ local.properties
 *.iml
 .DS_Store
 rk-nandini-debug-apk/
+app/google-services.json
