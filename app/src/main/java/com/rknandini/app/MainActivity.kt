@@ -11,6 +11,15 @@ package com.rknandini.app
 import com.rknandini.app.customers.CustomerMasterScreen
 import com.rknandini.app.customers.Customer
 import com.rknandini.app.customers.CustomerDatabase
+import com.rknandini.app.orders.Order
+import com.rknandini.app.orders.OrderItem
+import com.rknandini.app.orders.OrderStatus
+import com.rknandini.app.orders.PaymentStatus
+import com.rknandini.app.orders.WalletBalance
+import com.rknandini.app.orders.WalletTransaction
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -25,6 +34,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -105,8 +115,16 @@ fun RKApp(onSignOut: () -> Unit) {
     var showOrders by remember { mutableStateOf(false) }
     var showCart by remember { mutableStateOf(false) }
     var showCheckout by remember { mutableStateOf(false) }
+    var placingOrder by remember { mutableStateOf(false) }
     var showCustomers by remember { mutableStateOf(false) }
     var showCustomerSelection by remember { mutableStateOf(false) }
+    var showOrderHistory by remember { mutableStateOf(false) }
+    var openingOrderHistoryAfterSelection by remember { mutableStateOf(false) }
+    var showWallet by remember { mutableStateOf(false) }
+    var openingWalletAfterSelection by remember { mutableStateOf(false) }
+    var customerOrders by remember { mutableStateOf<List<Order>>(emptyList()) }
+    var walletBalance by remember { mutableStateOf(WalletBalance(0L, 0L)) }
+    var walletTransactions by remember { mutableStateOf<List<WalletTransaction>>(emptyList()) }
 
     var customers by remember { mutableStateOf<List<Customer>>(emptyList()) }
     var loadingCustomers by remember { mutableStateOf(false) }
@@ -118,12 +136,34 @@ fun RKApp(onSignOut: () -> Unit) {
     val selectedQuantities = remember { mutableStateMapOf<String, Int>() }
     val cartQuantities = remember { mutableStateMapOf<String, Int>() }
 
-    LaunchedEffect(database, showCustomers) {
+    val goHome: () -> Unit = {
+        showOrders = false
+        showCart = false
+        showCheckout = false
+        showCustomers = false
+        showCustomerSelection = false
+        showOrderHistory = false
+        openingOrderHistoryAfterSelection = false
+        showWallet = false
+        openingWalletAfterSelection = false
+        customerOrders = emptyList()
+        walletBalance = WalletBalance(0L, 0L)
+        walletTransactions = emptyList()
+        selectedCustomer = null
+        subscribedProductIds = emptySet()
+        selectedQuantities.clear()
+        cartQuantities.clear()
+        customerError = null
+    }
+
+    LaunchedEffect(database, showCustomers, openingOrderHistoryAfterSelection, openingWalletAfterSelection) {
         if (!showCustomers) {
             loadingCustomers = true
             try {
                 customers = withContext(Dispatchers.IO) {
-                    database.getAllCustomers().filter { it.isActive }
+                    val allCustomers = database.getAllCustomers()
+                    if (openingOrderHistoryAfterSelection || openingWalletAfterSelection) allCustomers
+                    else allCustomers.filter { it.isActive }
                 }
                 customerError = null
             } catch (exception: CancellationException) {
@@ -151,50 +191,100 @@ fun RKApp(onSignOut: () -> Unit) {
 
     BackHandler(
         enabled = showOrders || showCart || showCheckout ||
-            showCustomers || showCustomerSelection
+            showCustomers || showCustomerSelection || showOrderHistory || showWallet
     ) {
         when {
             showCustomers -> showCustomers = false
+            showWallet -> {
+                showWallet = false
+                showCustomerSelection = true
+                selectedCustomer = null
+                walletBalance = WalletBalance(0L, 0L)
+                walletTransactions = emptyList()
+            }
+            showOrderHistory -> {
+                showOrderHistory = false
+                showCustomerSelection = true
+                selectedCustomer = null
+                customerOrders = emptyList()
+            }
             showCheckout -> showCheckout = false
             showCart -> returnToProducts()
             showOrders -> showOrders = false
-            showCustomerSelection -> showCustomerSelection = false
+            showCustomerSelection -> {
+                showCustomerSelection = false
+                openingOrderHistoryAfterSelection = false
+                openingWalletAfterSelection = false
+            }
         }
     }
 
     when {
         showCustomers -> CustomerMasterScreen(
-            onBack = { showCustomers = false }
+            onBack = { showCustomers = false },
+            onHome = goHome
         )
 
         showCustomerSelection -> CustomerSelectionScreen(
             customers = customers,
             loading = loadingCustomers || loadingSubscriptions,
             error = customerError,
-            onBack = { showCustomerSelection = false },
+            onBack = {
+                showCustomerSelection = false
+                openingOrderHistoryAfterSelection = false
+                openingWalletAfterSelection = false
+                customerError = null
+            },
+            onHome = goHome,
             onSelect = { customer ->
+                val historyMode = openingOrderHistoryAfterSelection
+                val walletMode = openingWalletAfterSelection
                 scope.launch {
                     loadingSubscriptions = true
                     customerError = null
                     try {
-                        val subscriptions = withContext(Dispatchers.IO) {
-                            database.getCustomerSubscriptions(customer.customerId)
-                        }
-
-                        if (subscriptions.isEmpty()) {
-                            customerError = "No products subscribed for this customer."
-                        } else {
+                        if (historyMode) {
+                            val orders = withContext(Dispatchers.IO) {
+                                database.getCustomerOrders(customer.customerId)
+                            }
                             selectedCustomer = customer
-                            subscribedProductIds = subscriptions
-                            selectedQuantities.clear()
-                            cartQuantities.clear()
+                            customerOrders = orders
                             showCustomerSelection = false
-                            showOrders = true
+                            showOrderHistory = true
+                        } else if (walletMode) {
+                            val result = withContext(Dispatchers.IO) {
+                                database.getWalletBalance(customer.customerId) to
+                                    database.getWalletTransactions(customer.customerId)
+                            }
+                            selectedCustomer = customer
+                            walletBalance = result.first
+                            walletTransactions = result.second
+                            showCustomerSelection = false
+                            showWallet = true
+                        } else {
+                            val subscriptions = withContext(Dispatchers.IO) {
+                                database.getCustomerSubscriptions(customer.customerId)
+                            }
+
+                            if (subscriptions.isEmpty()) {
+                                customerError = "No products subscribed for this customer."
+                            } else {
+                                selectedCustomer = customer
+                                subscribedProductIds = subscriptions
+                                selectedQuantities.clear()
+                                cartQuantities.clear()
+                                showCustomerSelection = false
+                                showOrders = true
+                            }
                         }
                     } catch (exception: CancellationException) {
                         throw exception
                     } catch (exception: Exception) {
-                        customerError = "Unable to load customer subscriptions."
+                        customerError = when {
+                            historyMode -> "Unable to load this customer's order history."
+                            walletMode -> "Unable to load this customer's wallet."
+                            else -> "Unable to load customer subscriptions."
+                        }
                     } finally {
                         loadingSubscriptions = false
                     }
@@ -202,17 +292,123 @@ fun RKApp(onSignOut: () -> Unit) {
             }
         )
 
+        showWallet -> WalletScreen(
+            customerName = selectedCustomer?.name.orEmpty(),
+            balance = walletBalance,
+            transactions = walletTransactions,
+            onBack = {
+                showWallet = false
+                showCustomerSelection = true
+                selectedCustomer = null
+                walletBalance = WalletBalance(0L, 0L)
+                walletTransactions = emptyList()
+            },
+            onHome = goHome
+        )
+
+        showOrderHistory -> OrderHistoryScreen(
+            customerName = selectedCustomer?.name.orEmpty(),
+            orders = customerOrders,
+            onBack = {
+                showOrderHistory = false
+                showCustomerSelection = true
+                selectedCustomer = null
+                customerOrders = emptyList()
+            },
+            onHome = goHome
+        )
+
         showCheckout -> CheckoutPreviewScreen(
             onBack = { showCheckout = false },
+            onHome = goHome,
             quantities = cartQuantities,
             allowedProductIds = subscribedProductIds,
-            customerName = selectedCustomer?.name.orEmpty()
+            customerName = selectedCustomer?.name.orEmpty(),
+            onPlaceOrder = {
+                val customer = selectedCustomer
+                if (customer == null || !isValidSubscribedCart(
+                        cartQuantities,
+                        subscribedProductIds
+                    )
+                ) {
+                    Toast.makeText(
+                        context,
+                        "Please select a valid customer and review your cart.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else if (!placingOrder) {
+                    placingOrder = true
+                    val orderItems = products
+                        .filter {
+                            it.id in subscribedProductIds &&
+                                (cartQuantities[it.id] ?: 0) > 0
+                        }
+                        .map { product ->
+                            val quantity = cartQuantities[product.id] ?: 0
+                            val unitPrice = product.price.toLong()
+                            OrderItem(
+                                productId = product.id,
+                                productName = product.name,
+                                packSize = product.pack,
+                                unitPrice = unitPrice,
+                                quantity = quantity,
+                                lineTotal = Math.multiplyExact(
+                                    unitPrice,
+                                    quantity.toLong()
+                                )
+                            )
+                        }
+
+                    val now = Date()
+                    val order = Order(
+                        customerId = customer.customerId,
+                        orderDate = SimpleDateFormat(
+                            "yyyy-MM-dd",
+                            Locale.US
+                        ).format(now),
+                        status = OrderStatus.PENDING,
+                        paymentStatus = PaymentStatus.UNCONFIRMED,
+                        totalAmount = orderItems.sumOf { it.lineTotal },
+                        createdAt = SimpleDateFormat(
+                            "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+                            Locale.US
+                        ).format(now),
+                        items = orderItems
+                    )
+
+                    scope.launch {
+                        try {
+                            val orderId = withContext(Dispatchers.IO) {
+                                database.createOrder(order)
+                            }
+                            goHome()
+                            Toast.makeText(
+                                context,
+                                "Order #$orderId placed successfully.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } catch (exception: CancellationException) {
+                            throw exception
+                        } catch (exception: Exception) {
+                            Toast.makeText(
+                                context,
+                                "Unable to place order. Please try again.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } finally {
+                            placingOrder = false
+                        }
+                    }
+                }
+            },
+            isPlacingOrder = placingOrder
         )
         showCart -> CartReviewScreen(
             quantities = cartQuantities,
             allowedProductIds = subscribedProductIds,
             customerName = selectedCustomer?.name.orEmpty(),
             onBack = returnToProducts,
+            onHome = goHome,
             onShopMore = returnToProducts,
             onFinalise = {
                 if (isValidSubscribedCart(cartQuantities, subscribedProductIds)) {
@@ -234,6 +430,7 @@ fun RKApp(onSignOut: () -> Unit) {
                 showOrders = false
                 showCustomerSelection = true
             },
+            onHome = goHome,
             onContinue = {
                 if (!isValidSubscribedCart(selectedQuantities, subscribedProductIds)) {
                     Toast.makeText(
@@ -257,13 +454,32 @@ fun RKApp(onSignOut: () -> Unit) {
             onOrderClick = {
                 customerError = null
                 selectedCustomer = null
+                openingOrderHistoryAfterSelection = false
+                openingWalletAfterSelection = false
                 subscribedProductIds = emptySet()
                 selectedQuantities.clear()
                 cartQuantities.clear()
                 showCustomerSelection = true
             },
             onSignOut = onSignOut,
-            onCustomerMasterClick = { showCustomers = true }
+            onCustomerMasterClick = { showCustomers = true },
+            onOrderHistoryClick = {
+                customerError = null
+                selectedCustomer = null
+                customerOrders = emptyList()
+                openingOrderHistoryAfterSelection = true
+                openingWalletAfterSelection = false
+                showCustomerSelection = true
+            },
+            onWalletClick = {
+                customerError = null
+                selectedCustomer = null
+                walletBalance = WalletBalance(0L, 0L)
+                walletTransactions = emptyList()
+                openingOrderHistoryAfterSelection = false
+                openingWalletAfterSelection = true
+                showCustomerSelection = true
+            }
         )
     }
 }
@@ -274,6 +490,7 @@ fun CustomerSelectionScreen(
     loading: Boolean,
     error: String?,
     onBack: () -> Unit,
+    onHome: () -> Unit,
     onSelect: (Customer) -> Unit
 ) {
     Column(
@@ -293,6 +510,9 @@ fun CustomerSelectionScreen(
                 enabled = !loading
             ) {
                 Text("‹ Back", color = Color.White, fontSize = 17.sp)
+            }
+            TextButton(onClick = onHome, enabled = !loading) {
+                Text("⌂ Home", color = Color.White, fontSize = 16.sp)
             }
             Text(
                 "Select Customer",
@@ -399,7 +619,9 @@ fun CustomerSelectionScreen(
 fun RKNandiniHome(
     onOrderClick: () -> Unit,
     onSignOut: () -> Unit,
-    onCustomerMasterClick: () -> Unit
+    onCustomerMasterClick: () -> Unit,
+    onOrderHistoryClick: () -> Unit,
+    onWalletClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -442,6 +664,7 @@ fun RKNandiniHome(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable(onClick = onWalletClick)
                     .padding(horizontal = 16.dp, vertical = 10.dp)
                     .background(Navy, RoundedCornerShape(20.dp))
                     .padding(16.dp),
@@ -529,7 +752,7 @@ fun RKNandiniHome(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                FeatureTile("◷", "Order History", Modifier.weight(1f))
+                FeatureTile("◷", "Order History", Modifier.weight(1f), onOrderHistoryClick)
                 FeatureTile("🚚", "Delivery Details", Modifier.weight(1f))
             }
 
@@ -564,9 +787,297 @@ fun RKNandiniHome(
         ) {
             BottomItem("⌂", "Home")
             BottomItem("🛒", "Orders")
-            BottomItem("▣", "Wallet")
+            TextButton(
+                onClick = onWalletClick,
+                contentPadding = PaddingValues(0.dp)
+            ) {
+                BottomItem("▣", "Wallet")
+            }
             TextButton(onClick = onCustomerMasterClick, contentPadding = PaddingValues(0.dp)) {
                 BottomItem("☰", "More")
+            }
+        }
+    }
+}
+
+@Composable
+fun WalletScreen(
+    customerName: String,
+    balance: WalletBalance,
+    transactions: List<WalletTransaction>,
+    onBack: () -> Unit,
+    onHome: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF5F8FC))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Navy)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onBack) {
+                Text("‹ Back", color = Color.White, fontSize = 16.sp)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Wallet",
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    customerName,
+                    color = Color(0xFFDCE6F2),
+                    fontSize = 12.sp
+                )
+            }
+            TextButton(onClick = onHome) {
+                Text("Home", color = Color.White)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .background(Navy, RoundedCornerShape(20.dp))
+                .padding(20.dp)
+        ) {
+            Text("AVAILABLE TOKENS", color = Color(0xFFDCE6F2), fontSize = 13.sp)
+            Text(
+                balance.availableTokens.toString(),
+                color = Color.White,
+                fontSize = 36.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text("1 token = 1 packet", color = Color(0xFFFFD735), fontSize = 14.sp)
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .background(Color.White, RoundedCornerShape(14.dp))
+                    .padding(14.dp)
+            ) {
+                Text("Total credited", color = Color(0xFF64748B), fontSize = 12.sp)
+                Text(
+                    balance.creditTokens.toString(),
+                    color = Color(0xFF168A4A),
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .background(Color.White, RoundedCornerShape(14.dp))
+                    .padding(14.dp)
+            ) {
+                Text("Total debited", color = Color(0xFF64748B), fontSize = 12.sp)
+                Text(
+                    balance.debitTokens.toString(),
+                    color = Color(0xFFCC6A24),
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Text(
+            "TRANSACTION HISTORY",
+            modifier = Modifier.padding(start = 18.dp, top = 22.dp, bottom = 10.dp),
+            color = Navy,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        if (transactions.isEmpty()) {
+            Text(
+                "No wallet transactions yet.",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                color = Color(0xFF64748B),
+                textAlign = TextAlign.Center
+            )
+        } else {
+            transactions.forEach { transaction ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 5.dp)
+                        .background(Color.White, RoundedCornerShape(12.dp))
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            transaction.sourceType.name,
+                            color = Navy,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            transaction.createdAt,
+                            color = Color(0xFF64748B),
+                            fontSize = 11.sp
+                        )
+                        transaction.note?.takeIf { it.isNotBlank() }?.let { note ->
+                            Text(
+                                note,
+                                color = Color(0xFF64748B),
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                    Text(
+                        (if (transaction.type == com.rknandini.app.orders.WalletTransactionType.CREDIT) "+" else "-") +
+                            transaction.tokens,
+                        color = if (transaction.type == com.rknandini.app.orders.WalletTransactionType.CREDIT) {
+                            Color(0xFF168A4A)
+                        } else {
+                            Color(0xFFCC6A24)
+                        },
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+        }
+    }
+}
+
+@Composable
+fun OrderHistoryScreen(
+    customerName: String,
+    orders: List<Order>,
+    onBack: () -> Unit,
+    onHome: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF5F8FC))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Navy)
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onBack) {
+                Text("‹ Back", color = Color.White, fontSize = 16.sp)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Order History",
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(customerName, color = Color(0xFFDCE6F2), fontSize = 12.sp)
+            }
+            TextButton(onClick = onHome) {
+                Text("⌂ Home", color = Color.White, fontSize = 16.sp)
+            }
+        }
+
+        if (orders.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "No orders found for this customer yet.",
+                    color = Color.DarkGray,
+                    textAlign = TextAlign.Center,
+                    fontSize = 16.sp
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp)
+            ) {
+                orders.forEach { order ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                "Order #${order.orderId}",
+                                color = Navy,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Date: ${order.orderDate}",
+                                color = Color.DarkGray,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                            Text(
+                                "Order Status: ${order.status.name.replace("_", " ")}",
+                                color = Navy,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                            Text(
+                                "Payment: ${order.paymentStatus.name.replace("_", " ")}",
+                                color = Color.DarkGray,
+                                modifier = Modifier.padding(top = 3.dp)
+                            )
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
+                            order.items.forEach { item ->
+                                Text(
+                                    "${item.productName} (${item.packSize})",
+                                    color = Navy,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "Qty: ${item.quantity}  |  Delivered: ${item.deliveredQuantity}",
+                                    color = Color.DarkGray,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                                )
+                            }
+
+                            Text(
+                                "Total: ₹${order.totalAmount}",
+                                color = Navy,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -578,6 +1089,7 @@ fun MilkOrderScreen(
     allowedProductIds: Set<String>,
     customerName: String,
     onBack: () -> Unit,
+    onHome: () -> Unit,
     onContinue: () -> Unit
 ) {
     val availableProducts = products.filter { it.id in allowedProductIds }
@@ -602,6 +1114,9 @@ fun MilkOrderScreen(
         ) {
             TextButton(onClick = onBack) {
                 Text("‹ Back", color = Color.White, fontSize = 17.sp)
+            }
+            TextButton(onClick = onHome) {
+                Text("⌂ Home", color = Color.White, fontSize = 16.sp)
             }
             Spacer(Modifier.width(12.dp))
             Column {
@@ -764,6 +1279,7 @@ fun CartReviewScreen(
     allowedProductIds: Set<String>,
     customerName: String,
     onBack: () -> Unit,
+    onHome: () -> Unit,
     onShopMore: () -> Unit,
     onFinalise: () -> Unit
 ) {
@@ -786,6 +1302,9 @@ fun CartReviewScreen(
         ) {
             TextButton(onClick = onBack) {
                 Text("‹ Back", color = Color.White, fontSize = 17.sp)
+            }
+            TextButton(onClick = onHome) {
+                Text("⌂ Home", color = Color.White, fontSize = 16.sp)
             }
             Spacer(Modifier.width(12.dp))
             Column {
@@ -896,9 +1415,12 @@ fun CartReviewScreen(
 @Composable
 fun CheckoutPreviewScreen(
     onBack: () -> Unit,
+    onHome: () -> Unit,
     quantities: Map<String, Int>,
     allowedProductIds: Set<String>,
-    customerName: String
+    customerName: String,
+    onPlaceOrder: () -> Unit,
+    isPlacingOrder: Boolean
 ) {
     val context = LocalContext.current
     val cartIsValid = isValidSubscribedCart(quantities, allowedProductIds)
@@ -917,6 +1439,9 @@ fun CheckoutPreviewScreen(
         ) {
             TextButton(onClick = onBack) {
                 Text("‹ Back", color = Color.White, fontSize = 17.sp)
+            }
+            TextButton(onClick = onHome) {
+                Text("⌂ Home", color = Color.White, fontSize = 16.sp)
             }
             Column {
                 Text(
@@ -964,6 +1489,19 @@ fun CheckoutPreviewScreen(
                     modifier = Modifier.padding(top = 12.dp),
                     color = Color.Red,
                     fontSize = 13.sp
+                )
+            }
+
+            Button(
+                onClick = onPlaceOrder,
+                enabled = total > 0 && cartIsValid && !isPlacingOrder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 24.dp)
+            ) {
+                Text(
+                    if (isPlacingOrder) "Placing Order..." else "Place Order",
+                    fontSize = 18.sp
                 )
             }
 
@@ -1037,9 +1575,15 @@ fun ProductTile(name: String, accent: Color) {
 }
 
 @Composable
-fun FeatureTile(icon: String, label: String, modifier: Modifier = Modifier) {
+fun FeatureTile(
+    icon: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
     Column(
         modifier = modifier
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .height(105.dp)
             .background(PaleBlue, RoundedCornerShape(16.dp))
             .padding(10.dp),

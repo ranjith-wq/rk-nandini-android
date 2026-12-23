@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun CustomerMasterScreen(onBack: () -> Unit) {
+fun CustomerMasterScreen(onBack: () -> Unit, onHome: () -> Unit) {
     val context = LocalContext.current
     val database = remember { CustomerDatabase(context) }
     val scope = rememberCoroutineScope()
@@ -65,6 +65,9 @@ fun CustomerMasterScreen(onBack: () -> Unit) {
         ) {
             TextButton(onClick = onBack) {
                 Text("Back")
+            }
+            TextButton(onClick = onHome) {
+                Text("⌂ Home")
             }
             Text(
                 text = "CUSTOMER MASTER",
