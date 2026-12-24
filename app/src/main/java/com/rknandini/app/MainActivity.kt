@@ -981,14 +981,12 @@ fun WalletScreen(
             }
         }
 
-        Text(
-            // Customer recharge workflow
         CustomerRechargeSection(
-            database = database,
-            customerId = customerId
-        )
-
-        "TRANSACTION HISTORY",
+                database = database,
+                customerId = customerId
+            )
+            Text(
+                "TRANSACTION HISTORY",
             modifier = Modifier.padding(start = 18.dp, top = 22.dp, bottom = 10.dp),
             color = Navy,
             fontSize = 15.sp,
