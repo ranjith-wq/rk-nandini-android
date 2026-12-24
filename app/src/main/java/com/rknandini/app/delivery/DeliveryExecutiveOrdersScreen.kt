@@ -166,12 +166,14 @@ fun DeliveryExecutiveOrdersScreen(
                     items = rows,
                     key = { it.order.orderId }
                 ) { row ->
-                    ExecutiveOrderCard(
-                          row = row,
-                          executiveId = selectedExecutive.executiveId,
-                          database = database,
-                          onConfirmed = { refreshKey++ }
-                      )
+                    selectedExecutive?.let { executive ->
+                        ExecutiveOrderCard(
+                            row = row,
+                            executiveId = executive.executiveId,
+                            database = database,
+                            onConfirmed = { refreshKey++ }
+                        )
+                    }
                 }
             }
         }
