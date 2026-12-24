@@ -18,6 +18,8 @@ import com.rknandini.app.orders.PaymentStatus
 import com.rknandini.app.orders.WalletBalance
 import com.rknandini.app.orders.ProductWalletBalance
 import com.rknandini.app.orders.WalletTransaction
+import java.util.UUID
+import com.rknandini.app.orders.RechargeRequestItem
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -310,6 +312,8 @@ fun RKApp(onSignOut: () -> Unit) {
         )
 
         showWallet -> WalletScreen(
+            database = database,
+            customerId = selectedCustomer?.customerId ?: 0L,
             customerName = selectedCustomer?.name.orEmpty(),
             balance = walletBalance,
             transactions = walletTransactions,
@@ -824,6 +828,8 @@ fun RKNandiniHome(
 
 @Composable
 fun WalletScreen(
+    database: CustomerDatabase,
+    customerId: Long,
     customerName: String,
     balance: WalletBalance,
     transactions: List<WalletTransaction>,
@@ -976,7 +982,13 @@ fun WalletScreen(
         }
 
         Text(
-            "TRANSACTION HISTORY",
+            // Customer recharge workflow
+        CustomerRechargeSection(
+            database = database,
+            customerId = customerId
+        )
+
+        "TRANSACTION HISTORY",
             modifier = Modifier.padding(start = 18.dp, top = 22.dp, bottom = 10.dp),
             color = Navy,
             fontSize = 15.sp,
@@ -1691,5 +1703,242 @@ fun BottomItem(icon: String, label: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(icon, color = Color.White, fontSize = 24.sp)
         Text(label, color = Color.White, fontSize = 12.sp)
+    }
+}
+
+
+@Composable
+private fun CustomerRechargeSection(
+    database: CustomerDatabase,
+    customerId: Long
+) {
+    val scope = rememberCoroutineScope()
+    val quantities = remember { mutableStateMapOf<String, Int>() }
+
+    var requests by remember {
+        mutableStateOf<List<com.rknandini.app.orders.RechargeRequest>>(emptyList())
+    }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+
+    LaunchedEffect(database, customerId) {
+        if (customerId > 0L) {
+            requests = withContext(Dispatchers.IO) {
+                database.getCustomerRechargeRequests(customerId)
+            }
+        }
+    }
+
+    val selectedProducts = products.filter {
+        (quantities[it.id] ?: 0) > 0
+    }
+
+    val total = selectedProducts.sumOf {
+        it.price.toLong() * (quantities[it.id] ?: 0)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp)
+            .background(Color.White, RoundedCornerShape(16.dp))
+            .padding(16.dp)
+    ) {
+        Text(
+            "WALLET RECHARGE",
+            color = Navy,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Text(
+            "Select products and packet quantities",
+            color = Color(0xFF64748B),
+            fontSize = 12.sp
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        products.forEach { product ->
+            val quantity = quantities[product.id] ?: 0
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        product.name,
+                        color = Navy,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "${product.pack} • ₹${product.price}/packet",
+                        color = Color(0xFF64748B),
+                        fontSize = 12.sp
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        if (quantity > 0) {
+                            quantities[product.id] = quantity - 1
+                        }
+                    },
+                    enabled = quantity > 0
+                ) {
+                    Text("−")
+                }
+
+                Text(
+                    quantity.toString(),
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    color = Navy,
+                    fontWeight = FontWeight.Bold
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        quantities[product.id] = quantity + 1
+                    }
+                ) {
+                    Text("+")
+                }
+            }
+            HorizontalDivider(color = Color(0xFFE2E8F0))
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Text(
+            "TOTAL AMOUNT: ₹$total",
+            color = Navy,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Button(
+            onClick = {
+                if (customerId <= 0L || selectedProducts.isEmpty() || busy) {
+                    return@Button
+                }
+
+                busy = true
+                message = ""
+
+                scope.launch {
+                    try {
+                        val requestItems = selectedProducts.map { product ->
+                            RechargeRequestItem(
+                                productId = product.id,
+                                productName = product.name,
+                                packSize = product.pack,
+                                unitPrice = product.price.toLong(),
+                                requestedTokens =
+                                    (quantities[product.id] ?: 0).toLong()
+                            )
+                        }
+
+                        val timestamp = SimpleDateFormat(
+                            "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+                            Locale.getDefault()
+                        ).format(Date())
+
+                        withContext(Dispatchers.IO) {
+                            database.submitRechargeRequest(
+                                customerId = customerId,
+                                items = requestItems,
+                                idempotencyKey = UUID.randomUUID().toString(),
+                                createdAt = timestamp
+                            )
+                        }
+
+                        requests = withContext(Dispatchers.IO) {
+                            database.getCustomerRechargeRequests(customerId)
+                        }
+
+                        quantities.clear()
+                        message = "Recharge request submitted successfully."
+                    } catch (e: Exception) {
+                        message = e.message ?: "Unable to submit recharge request."
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+            enabled = !busy && customerId > 0L &&
+                selectedProducts.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (busy) "Submitting..." else "SUBMIT RECHARGE REQUEST")
+        }
+
+        if (message.isNotBlank()) {
+            Text(
+                message,
+                color = if (message.contains("successfully")) {
+                    Color(0xFF168A4A)
+                } else {
+                    Color(0xFFCC3333)
+                },
+                fontSize = 13.sp
+            )
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        Text(
+            "MY RECHARGE REQUESTS",
+            color = Navy,
+            fontWeight = FontWeight.Bold
+        )
+
+        if (requests.isEmpty()) {
+            Text(
+                "No recharge requests yet.",
+                color = Color(0xFF64748B),
+                modifier = Modifier.padding(vertical = 10.dp)
+            )
+        } else {
+            requests.forEach { request ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                        .background(
+                            Color(0xFFF5F8FC),
+                            RoundedCornerShape(10.dp)
+                        )
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        "Request #${request.requestId}",
+                        color = Navy,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Status: ${request.status}",
+                        color = Color(0xFF168A4A),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Payment: ${request.paymentStatus}",
+                        color = Color(0xFF64748B),
+                        fontSize = 12.sp
+                    )
+
+                    request.items.forEach { item ->
+                        Text(
+                            "${item.productName} ${item.packSize} • " +
+                                "${item.requestedTokens} packets",
+                            color = Color(0xFF334155),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        }
     }
 }
