@@ -11,12 +11,19 @@ package com.rknandini.app
 import com.rknandini.app.customers.CustomerMasterScreen
 import com.rknandini.app.customers.Customer
 import com.rknandini.app.customers.CustomerDatabase
+import com.rknandini.app.delivery.DeliveryExecutiveManagementScreen
+import com.rknandini.app.delivery.DeliveryAssignmentScreen
+import com.rknandini.app.delivery.DeliveryExecutiveOrdersScreen
 import com.rknandini.app.orders.Order
 import com.rknandini.app.orders.OrderItem
 import com.rknandini.app.orders.OrderStatus
 import com.rknandini.app.orders.PaymentStatus
 import com.rknandini.app.orders.WalletBalance
 import com.rknandini.app.orders.ProductWalletBalance
+import com.rknandini.app.orders.DailyConsumptionSchedule
+import com.rknandini.app.orders.ConsumptionRequest
+import com.rknandini.app.orders.ConsumptionRequestItem
+import com.rknandini.app.orders.ConsumptionRequestStatus
 import com.rknandini.app.orders.WalletTransaction
 import java.util.UUID
 import com.rknandini.app.orders.RechargeRequestItem
@@ -126,6 +133,10 @@ fun RKApp(onSignOut: () -> Unit) {
     var showWallet by remember { mutableStateOf(false) }
     var openingWalletAfterSelection by remember { mutableStateOf(false) }
     var showAdminRecharge by remember { mutableStateOf(false) }
+    var showDailyOrders by remember { mutableStateOf(false) }
+    var showDeliveryManagement by remember { mutableStateOf(false) }
+    var showDeliveryAssignment by remember { mutableStateOf(false) }
+    var showDeliveryExecutiveOrders by remember { mutableStateOf(false) }
     var customerOrders by remember { mutableStateOf<List<Order>>(emptyList()) }
     var walletBalance by remember { mutableStateOf(WalletBalance(0L, 0L)) }
     var walletTransactions by remember { mutableStateOf<List<WalletTransaction>>(emptyList()) }
@@ -152,6 +163,10 @@ fun RKApp(onSignOut: () -> Unit) {
         showWallet = false
         openingWalletAfterSelection = false
         showAdminRecharge = false
+        showDailyOrders = false
+        showDeliveryManagement = false
+        showDeliveryAssignment = false
+        showDeliveryExecutiveOrders = false
         customerOrders = emptyList()
         walletBalance = WalletBalance(0L, 0L)
         walletTransactions = emptyList()
@@ -197,10 +212,14 @@ fun RKApp(onSignOut: () -> Unit) {
     }
 
     BackHandler(
-        enabled = showOrders || showCart || showCheckout || showAdminRecharge ||
+        enabled = showOrders || showCart || showCheckout || showAdminRecharge || showDailyOrders || showDeliveryManagement || showDeliveryAssignment || showDeliveryExecutiveOrders ||
             showCustomers || showCustomerSelection || showOrderHistory || showWallet
     ) {
         when {
+            showDailyOrders -> showDailyOrders = false
+            showDeliveryManagement -> showDeliveryManagement = false
+            showDeliveryAssignment -> showDeliveryAssignment = false
+            showDeliveryExecutiveOrders -> showDeliveryExecutiveOrders = false
             showAdminRecharge -> showAdminRecharge = false
             showCustomers -> showCustomers = false
             showWallet -> {
@@ -229,11 +248,31 @@ fun RKApp(onSignOut: () -> Unit) {
     }
 
     when {
+        showDailyOrders -> DailyOrdersScreen(
+            database = database,
+            onBack = { showDailyOrders = false },
+            onHome = goHome
+        )
         showAdminRecharge -> com.rknandini.app.orders.AdminRechargeScreen(
             database = database,
             onBack = { showAdminRecharge = false },
             onHome = goHome
         )
+
+        showDeliveryManagement -> DeliveryExecutiveManagementScreen(
+            database = database,
+            onBack = { showDeliveryManagement = false }
+        )
+
+        showDeliveryAssignment -> DeliveryAssignmentScreen(
+            database = database,
+            onBack = { showDeliveryAssignment = false }
+        )
+
+          showDeliveryExecutiveOrders -> DeliveryExecutiveOrdersScreen(
+              database = database,
+              onBack = { showDeliveryExecutiveOrders = false }
+          )
 
         showCustomers -> CustomerMasterScreen(
             onBack = { showCustomers = false },
@@ -504,8 +543,427 @@ fun RKApp(onSignOut: () -> Unit) {
                 openingWalletAfterSelection = true
                 showCustomerSelection = true
             },
-            onAdminRechargeClick = { showAdminRecharge = true }
+            onAdminRechargeClick = { showAdminRecharge = true },
+            onDailyOrdersClick = { showDailyOrders = true },
+            onDeliveryManagementClick = { showDeliveryManagement = true },
+            onDeliveryAssignmentClick = { showDeliveryAssignment = true },
+              onDeliveryExecutiveOrdersClick = { showDeliveryExecutiveOrders = true }
         )
+    }
+}
+
+
+@Composable
+private fun DailyOrdersScreen(
+    database: CustomerDatabase,
+    onBack: () -> Unit,
+    onHome: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var generating by remember { mutableStateOf(false) }
+    var resultMessage by remember { mutableStateOf("") }
+    var pendingConsumptionRequests by remember {
+        mutableStateOf<List<ConsumptionRequest>>(emptyList())
+    }
+    var reviewingRequestId by remember { mutableStateOf<Long?>(null) }
+    var requestReviewMessage by remember { mutableStateOf("") }
+
+    suspend fun reloadPendingConsumptionRequests() {
+        try {
+            pendingConsumptionRequests = withContext(Dispatchers.IO) {
+                database.getPendingConsumptionRequests()
+            }
+        } catch (error: Exception) {
+            requestReviewMessage =
+                error.message ?: "Unable to load pending requests."
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        reloadPendingConsumptionRequests()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF5F8FC))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Navy)
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onBack, enabled = !generating) {
+                Text("‹ Back", color = Color.White)
+            }
+            Text(
+                "Daily Orders",
+                color = Color.White,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onHome, enabled = !generating) {
+                Text("⌂ Home", color = Color.White)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp)
+        ) {
+            Text(
+                "PENDING CONSUMPTION REQUESTS",
+                color = Navy,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+
+            Text(
+                "Review customer schedules. Approved requests become active immediately.",
+                color = Color.DarkGray,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(top = 5.dp, bottom = 10.dp)
+            )
+
+            if (requestReviewMessage.isNotBlank()) {
+                Text(
+                    requestReviewMessage,
+                    color = Color(0xFFCC3333),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(vertical = 6.dp)
+                )
+            }
+
+            if (pendingConsumptionRequests.isEmpty()) {
+                Text(
+                    "No pending consumption requests.",
+                    color = Color(0xFF64748B),
+                    fontSize = 13.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.White, RoundedCornerShape(10.dp))
+                        .padding(14.dp)
+                )
+            } else {
+                pendingConsumptionRequests.forEach { request ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                            .background(Color.White, RoundedCornerShape(12.dp))
+                            .padding(14.dp)
+                    ) {
+                        Text(
+                            "Request #${request.requestId} • Customer #${request.customerId}",
+                            color = Navy,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+
+                        Text(
+                            "Submitted: ${request.createdAt}",
+                            color = Color(0xFF64748B),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 3.dp)
+                        )
+
+                        request.items.forEach { item ->
+                            val product = products.firstOrNull {
+                                it.id == item.productId
+                            }
+                            Text(
+                                "${product?.name ?: item.productId} • " +
+                                    "${product?.pack ?: "Pack"} • " +
+                                    "${item.dailyQuantity} packet(s)/day",
+                                color = Color(0xFF334155),
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 7.dp)
+                            )
+                            Text(
+                                "Days: ${listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+                                    .filter { it in item.selectedDays }
+                                    .joinToString(", ")}",
+                                color = Color(0xFF64748B),
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (reviewingRequestId == null) {
+                                        reviewingRequestId = request.requestId
+                                        requestReviewMessage = ""
+                                        scope.launch {
+                                            try {
+                                                val reviewedAt =
+                                                    SimpleDateFormat(
+                                                        "yyyy-MM-dd HH:mm:ss",
+                                                        Locale.US
+                                                    ).format(Date())
+
+                                                val approved = withContext(Dispatchers.IO) {
+                                                    database.approveConsumptionRequest(
+                                                        requestId = request.requestId,
+                                                        reviewedAt = reviewedAt,
+                                                        adminNote = null
+                                                    )
+                                                }
+
+                                                if (!approved) {
+                                                    throw IllegalStateException(
+                                                        "Request could not be approved. Refresh and verify its status and wallet."
+                                                    )
+                                                }
+
+                                                requestReviewMessage =
+                                                    "Request #${request.requestId} approved."
+                                                reloadPendingConsumptionRequests()
+                                            } catch (error: Exception) {
+                                                requestReviewMessage =
+                                                    error.message ?: "Approval failed."
+                                            } finally {
+                                                reviewingRequestId = null
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = reviewingRequestId == null,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Green
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    if (reviewingRequestId == request.requestId)
+                                        "Please wait..." else "Approve"
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    if (reviewingRequestId == null) {
+                                        reviewingRequestId = request.requestId
+                                        requestReviewMessage = ""
+                                        scope.launch {
+                                            try {
+                                                val reviewedAt =
+                                                    SimpleDateFormat(
+                                                        "yyyy-MM-dd HH:mm:ss",
+                                                        Locale.US
+                                                    ).format(Date())
+
+                                                val rejected = withContext(Dispatchers.IO) {
+                                                    database.rejectConsumptionRequest(
+                                                        requestId = request.requestId,
+                                                        reviewedAt = reviewedAt,
+                                                        adminNote = "Rejected by Admin"
+                                                    )
+                                                }
+
+                                                if (!rejected) {
+                                                    throw IllegalStateException(
+                                                        "Request could not be rejected. Refresh and verify its status."
+                                                    )
+                                                }
+
+                                                requestReviewMessage =
+                                                    "Request #${request.requestId} rejected."
+                                                reloadPendingConsumptionRequests()
+                                            } catch (error: Exception) {
+                                                requestReviewMessage =
+                                                    error.message ?: "Rejection failed."
+                                            } finally {
+                                                reviewingRequestId = null
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = reviewingRequestId == null,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Reject")
+                            }
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = { scope.launch { reloadPendingConsumptionRequests() } },
+                enabled = reviewingRequestId == null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Refresh Pending Requests")
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            Text(
+                "GENERATE TODAY'S ORDERS",
+                color = Navy,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                "Creates orders from active customer schedules selected for today. " +
+                    "Existing orders are not duplicated. Wallet tokens are deducted only " +
+                    "after delivery is confirmed.",
+                modifier = Modifier.padding(top = 10.dp),
+                color = Color.DarkGray,
+                fontSize = 14.sp
+            )
+
+            Button(
+                onClick = {
+                    if (!generating) {
+                        generating = true
+                        resultMessage = ""
+                        scope.launch {
+                            try {
+                                resultMessage = withContext(Dispatchers.IO) {
+                                    val now = Date()
+                                    val orderDate = SimpleDateFormat(
+                                        "yyyy-MM-dd", Locale.US
+                                    ).format(now)
+                                    val createdAt = SimpleDateFormat(
+                                        "yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US
+                                    ).format(now)
+                                    val dayCode = SimpleDateFormat(
+                                        "EEE", Locale.US
+                                    ).format(now).uppercase(Locale.US)
+
+                                    var created = 0
+                                    var alreadyExists = 0
+                                    var noSchedule = 0
+                                    var skipped = 0
+
+                                    val activeCustomers = database.getAllCustomers()
+                                        .filter { it.isActive }
+
+                                    for (customer in activeCustomers) {
+                                        try {
+                                            val todaysSchedules =
+                                                database.getCustomerDailyConsumptionSchedules(
+                                                    customer.customerId
+                                                ).filter {
+                                                    it.isActive && dayCode in it.selectedDays
+                                                }
+
+                                            if (todaysSchedules.isEmpty()) {
+                                                noSchedule++
+                                                continue
+                                            }
+
+                                            val matchingProducts = todaysSchedules.mapNotNull { schedule ->
+                                                val product = products.firstOrNull {
+                                                    it.id == schedule.productId
+                                                } ?: return@mapNotNull null
+
+                                                val quantity = schedule.dailyQuantity
+                                                if (quantity <= 0) return@mapNotNull null
+
+                                                val unitPrice = product.price.toLong()
+                                                OrderItem(
+                                                    productId = product.id,
+                                                    productName = product.name,
+                                                    packSize = product.pack,
+                                                    unitPrice = unitPrice,
+                                                    quantity = quantity,
+                                                    lineTotal = Math.multiplyExact(
+                                                        unitPrice, quantity.toLong()
+                                                    )
+                                                )
+                                            }
+
+                                            if (matchingProducts.size != todaysSchedules.size ||
+                                                matchingProducts.isEmpty()
+                                            ) {
+                                                skipped++
+                                                continue
+                                            }
+
+                                            val order = Order(
+                                                customerId = customer.customerId,
+                                                orderDate = orderDate,
+                                                status = OrderStatus.PENDING,
+                                                paymentStatus = PaymentStatus.UNCONFIRMED,
+                                                totalAmount = matchingProducts.sumOf { it.lineTotal },
+                                                createdAt = createdAt,
+                                                items = matchingProducts
+                                            )
+
+                                            if (database.createDailyOrderIfNotExists(order) == null) {
+                                                alreadyExists++
+                                            } else {
+                                                created++
+                                            }
+                                        } catch (exception: CancellationException) {
+                                            throw exception
+                                        } catch (exception: Exception) {
+                                            skipped++
+                                        }
+                                    }
+
+                                    "Date: $orderDate ($dayCode)\n" +
+                                        "Created: $created\n" +
+                                        "Already exists: $alreadyExists\n" +
+                                        "No schedule today: $noSchedule\n" +
+                                        "Skipped: $skipped"
+                                }
+                            } catch (exception: CancellationException) {
+                                throw exception
+                            } catch (exception: Exception) {
+                                resultMessage = "Unable to generate daily orders. Please try again."
+                            } finally {
+                                generating = false
+                            }
+                        }
+                    }
+                },
+                enabled = !generating,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 22.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Green)
+            ) {
+                if (generating) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("Generating...")
+                } else {
+                    Text("Generate Today's Orders")
+                }
+            }
+
+            if (resultMessage.isNotBlank()) {
+                Text(
+                    resultMessage,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 18.dp)
+                        .background(Color.White, RoundedCornerShape(12.dp))
+                        .padding(16.dp),
+                    color = Navy,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
     }
 }
 
@@ -647,7 +1105,11 @@ fun RKNandiniHome(
     onCustomerMasterClick: () -> Unit,
     onOrderHistoryClick: () -> Unit,
     onWalletClick: () -> Unit,
-    onAdminRechargeClick: () -> Unit
+    onAdminRechargeClick: () -> Unit,
+    onDailyOrdersClick: () -> Unit,
+    onDeliveryManagementClick: () -> Unit,
+    onDeliveryAssignmentClick: () -> Unit,
+    onDeliveryExecutiveOrdersClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -786,8 +1248,23 @@ fun RKNandiniHome(
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
+                FeatureTile("▦", "Daily Orders", Modifier.weight(1f), onDailyOrdersClick)
                 FeatureTile("✦", "NANI AI Assistant", Modifier.weight(1f))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
                 FeatureTile("⚙", "Settings", Modifier.weight(1f))
+                FeatureTile("🚚", "Delivery Management", Modifier.weight(1f), onDeliveryManagementClick)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                FeatureTile("📋", "Delivery Assignment", Modifier.weight(1f), onDeliveryAssignmentClick)
+                FeatureTile("🧾", "Executive Orders", Modifier.weight(1f), onDeliveryExecutiveOrdersClick)
+                Spacer(modifier = Modifier.weight(1f))
             }
 
             Text(
@@ -821,6 +1298,402 @@ fun RKNandiniHome(
             }
             TextButton(onClick = onCustomerMasterClick, contentPadding = PaddingValues(0.dp)) {
                 BottomItem("☰", "More")
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun DailyConsumptionScheduleSection(
+    database: CustomerDatabase,
+    customerId: Long,
+    productBalances: List<ProductWalletBalance>
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dayOrder = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+
+    var schedules by remember(customerId) {
+        mutableStateOf<List<DailyConsumptionSchedule>>(emptyList())
+    }
+    var requests by remember(customerId) {
+        mutableStateOf<List<ConsumptionRequest>>(emptyList())
+    }
+    val selectedProducts = remember(customerId) {
+        mutableStateMapOf<String, Boolean>()
+    }
+    val quantities = remember(customerId) {
+        mutableStateMapOf<String, String>()
+    }
+    var selectedDays by remember(customerId) {
+        mutableStateOf(dayOrder.toSet())
+    }
+    var loading by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+
+    fun reloadData() {
+        scope.launch {
+            loading = true
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    Pair(
+                        database.getCustomerDailyConsumptionSchedules(customerId),
+                        database.getCustomerConsumptionRequests(customerId)
+                    )
+                }
+                schedules = result.first
+                requests = result.second
+            } catch (error: Exception) {
+                Toast.makeText(
+                    context,
+                    error.message ?: "Unable to load consumption details.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    LaunchedEffect(customerId) {
+        reloadData()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .background(Color.White, RoundedCornerShape(16.dp))
+            .padding(16.dp)
+    ) {
+        Text(
+            "DAILY CONSUMPTION REQUEST",
+            color = Navy,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            "Select the products you want and enter packets per selected day. Your schedule starts only after Admin approval.",
+            color = Color(0xFF64748B),
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
+        )
+
+        val eligibleProducts = productBalances.filter { it.availableTokens > 0 }
+
+        if (eligibleProducts.isEmpty()) {
+            Text(
+                "No available product tokens. Recharge your wallet first.",
+                color = Color(0xFF64748B),
+                fontSize = 13.sp
+            )
+        } else {
+            eligibleProducts.forEach { item ->
+                val product = products.firstOrNull { it.id == item.productId }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = selectedProducts[item.productId] == true,
+                        onCheckedChange = { checked ->
+                            selectedProducts[item.productId] = checked
+                            if (quantities[item.productId].isNullOrBlank()) {
+                                quantities[item.productId] = "1"
+                            }
+                        }
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "${product?.name ?: item.productId} • ${product?.pack ?: "Pack"}",
+                            color = Navy,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "${item.availableTokens} tokens available",
+                            color = Color(0xFF64748B),
+                            fontSize = 11.sp
+                        )
+                    }
+                    OutlinedTextField(
+                        value = quantities[item.productId] ?: "1",
+                        onValueChange = { value ->
+                            if (value.isEmpty() || value.all { it.isDigit() }) {
+                                quantities[item.productId] = value
+                            }
+                        },
+                        label = { Text("Daily qty") },
+                        singleLine = true,
+                        enabled = selectedProducts[item.productId] == true,
+                        modifier = Modifier.width(105.dp)
+                    )
+                }
+            }
+
+            Text(
+                "SELECT CONSUMPTION DAYS",
+                color = Navy,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 14.dp, bottom = 6.dp)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                dayOrder.forEach { day ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(day.take(1), color = Navy, fontSize = 11.sp)
+                        Checkbox(
+                            checked = day in selectedDays,
+                            onCheckedChange = { checked ->
+                                selectedDays = if (checked) {
+                                    selectedDays + day
+                                } else {
+                                    selectedDays - day
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    val chosenIds = selectedProducts.filterValues { it }.keys
+                    val chosenItems = chosenIds.mapNotNull { productId ->
+                        val quantity = quantities[productId]?.toIntOrNull()
+                        if (quantity == null || quantity <= 0) {
+                            null
+                        } else {
+                            ConsumptionRequestItem(
+                                productId = productId,
+                                dailyQuantity = quantity,
+                                selectedDays = selectedDays
+                            )
+                        }
+                    }
+
+                    when {
+                        chosenIds.isEmpty() -> {
+                            Toast.makeText(
+                                context,
+                                "Select at least one product.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        chosenItems.size != chosenIds.size -> {
+                            Toast.makeText(
+                                context,
+                                "Enter a valid daily quantity for every selected product.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        selectedDays.isEmpty() -> {
+                            Toast.makeText(
+                                context,
+                                "Select at least one consumption day.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        else -> {
+                            saving = true
+                            scope.launch {
+                                try {
+                                    val now = SimpleDateFormat(
+                                        "yyyy-MM-dd HH:mm:ss",
+                                        Locale.US
+                                    ).format(Date())
+
+                                    withContext(Dispatchers.IO) {
+                                        database.submitCustomerConsumptionRequest(
+                                            customerId = customerId,
+                                            items = chosenItems,
+                                            createdAt = now
+                                        )
+                                    }
+
+                                    selectedProducts.clear()
+                                    quantities.clear()
+                                    selectedDays = dayOrder.toSet()
+
+                                    Toast.makeText(
+                                        context,
+                                        "Request submitted. Waiting for Admin approval.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    reloadData()
+                                } catch (error: Exception) {
+                                    Toast.makeText(
+                                        context,
+                                        error.message ?: "Unable to submit request.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } finally {
+                                    saving = false
+                                }
+                            }
+                        }
+                    }
+                },
+                enabled = !saving && !loading && eligibleProducts.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (saving) "Submitting..." else "SUBMIT FOR ADMIN APPROVAL")
+            }
+        }
+
+        Text(
+            "YOUR CONSUMPTION REQUESTS",
+            color = Navy,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 20.dp, bottom = 8.dp)
+        )
+
+        if (requests.isEmpty()) {
+            Text(
+                "No consumption requests yet.",
+                color = Color(0xFF64748B),
+                fontSize = 12.sp
+            )
+        } else {
+            requests.forEach { request ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 5.dp)
+                        .background(Color(0xFFF5F8FC), RoundedCornerShape(10.dp))
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        "Request #${request.requestId} • ${request.status.name}",
+                        color = when (request.status) {
+                            ConsumptionRequestStatus.APPROVED -> Green
+                            ConsumptionRequestStatus.REJECTED -> Color(0xFFCC3333)
+                            ConsumptionRequestStatus.PENDING -> Color(0xFFCC6A24)
+                            ConsumptionRequestStatus.CANCELLED -> Color.Gray
+                        },
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    request.items.forEach { item ->
+                        val product = products.firstOrNull { it.id == item.productId }
+                        Text(
+                            "${product?.name ?: item.productId} • ${product?.pack ?: "Pack"}: ${item.dailyQuantity}/day • ${dayOrder.filter { it in item.selectedDays }.joinToString(", ")}",
+                            color = Navy,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    if (!request.adminNote.isNullOrBlank()) {
+                        Text(
+                            "Admin note: ${request.adminNote}",
+                            color = Color(0xFF64748B),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 5.dp)
+                        )
+                    }
+                    Text(
+                        "Created: ${request.createdAt}",
+                        color = Color(0xFF64748B),
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+        }
+
+        Text(
+            "APPROVED / ACTIVE SCHEDULES",
+            color = Navy,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 20.dp, bottom = 8.dp)
+        )
+
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+        } else if (schedules.isEmpty()) {
+            Text(
+                "No approved schedules yet.",
+                color = Color(0xFF64748B),
+                fontSize = 12.sp
+            )
+        } else {
+            schedules.forEach { schedule ->
+                val product = products.firstOrNull { it.id == schedule.productId }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 5.dp)
+                        .background(Color(0xFFF5F8FC), RoundedCornerShape(10.dp))
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        "${product?.name ?: schedule.productId} • ${product?.pack ?: "Pack"}",
+                        color = Navy,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        "${schedule.dailyQuantity} packet(s) • ${dayOrder.filter { it in schedule.selectedDays }.joinToString(", ")}",
+                        color = Color(0xFF64748B),
+                        fontSize = 11.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (schedule.isActive) "Active" else "Paused",
+                            color = if (schedule.isActive) Green else Color(0xFFCC6A24),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (schedule.isActive) {
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                database.pauseCustomerDailyConsumptionSchedule(
+                                                    customerId,
+                                                    schedule.productId,
+                                                    SimpleDateFormat(
+                                                        "yyyy-MM-dd HH:mm:ss",
+                                                        Locale.US
+                                                    ).format(Date())
+                                                )
+                                            }
+                                            Toast.makeText(
+                                                context,
+                                                "Schedule paused.",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            reloadData()
+                                        } catch (error: Exception) {
+                                            Toast.makeText(
+                                                context,
+                                                error.message ?: "Unable to pause.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text("Pause")
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -980,6 +1853,12 @@ fun WalletScreen(
                 }
             }
         }
+
+        DailyConsumptionScheduleSection(
+            database = database,
+            customerId = customerId,
+            productBalances = productBalances
+        )
 
         CustomerRechargeSection(
                 database = database,

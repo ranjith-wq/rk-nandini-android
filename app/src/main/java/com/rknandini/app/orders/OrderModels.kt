@@ -45,6 +45,13 @@ enum class RechargePaymentStatus {
     REFUNDED
 }
 
+enum class ConsumptionRequestStatus {
+    PENDING,
+    APPROVED,
+    REJECTED,
+    CANCELLED
+}
+
 data class Order(
     val orderId: Long = 0,
     val customerId: Long,
@@ -119,4 +126,32 @@ data class RechargeRequest(
     val paymentConfirmedAt: String? = null,
     val allocatedAt: String? = null,
     val items: List<RechargeRequestItem> = emptyList()
+)
+
+data class DailyConsumptionSchedule(
+    val customerId: Long,
+    val productId: String,
+    val dailyQuantity: Int,
+    val selectedDays: Set<String>,
+    val isActive: Boolean,
+    val updatedAt: String
+)
+
+data class ConsumptionRequestItem(
+    val requestItemId: Long = 0,
+    val requestId: Long = 0,
+    val productId: String,
+    val dailyQuantity: Int,
+    val selectedDays: Set<String>
+)
+
+data class ConsumptionRequest(
+    val requestId: Long,
+    val customerId: Long,
+    val status: ConsumptionRequestStatus,
+    val adminNote: String? = null,
+    val createdAt: String,
+    val updatedAt: String,
+    val reviewedAt: String? = null,
+    val items: List<ConsumptionRequestItem> = emptyList()
 )
