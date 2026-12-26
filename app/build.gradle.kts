@@ -38,11 +38,27 @@ android {
             if (!signingStorePath.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("development")
             }
+            buildConfigField(
+                "String",
+                "RK_TEST_MOBILE",
+                "\"${(System.getenv("RK_TEST_MOBILE") ?: "").replace("\\", "\\\\").replace("\"", "\\\"")}\""
+            )
+            buildConfigField(
+                "String",
+                "RK_TEST_PASSWORD",
+                "\"${(System.getenv("RK_TEST_PASSWORD") ?: "").replace("\\", "\\\\").replace("\"", "\\\"")}\""
+            )
+        }
+
+        getByName("release") {
+            buildConfigField("String", "RK_TEST_MOBILE", "\"\"")
+            buildConfigField("String", "RK_TEST_PASSWORD", "\"\"")
         }
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {

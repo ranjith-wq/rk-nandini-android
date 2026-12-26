@@ -1,4 +1,7 @@
 package com.rknandini.app.v2
+
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -71,10 +74,48 @@ fun RKNandiniV2App() {
     var selectedPage by remember {
         mutableStateOf<LoginPage?>(null)
     }
+    var activeDashboard by remember {
+        mutableStateOf<LoginPage?>(null)
+    }
+    var authenticatedSession by remember {
+        mutableStateOf<AuthApi.LoginResult?>(null)
+    }
 
     val currentPage = selectedPage
+    val dashboardPage = activeDashboard
+    val session = authenticatedSession
 
-    if (currentPage == null) {
+    if (dashboardPage != null && session != null) {
+        when (dashboardPage) {
+            LoginPage.ADMIN -> AdminDashboardScreen(
+                displayName = session.displayName,
+                onLogout = {
+                    AuthApi.clearSession()
+                    authenticatedSession = null
+                    activeDashboard = null
+                    selectedPage = null
+                }
+            )
+            LoginPage.SUBSCRIBER -> SubscriberDashboardScreen(
+                displayName = session.displayName,
+                onLogout = {
+                    AuthApi.clearSession()
+                    authenticatedSession = null
+                    activeDashboard = null
+                    selectedPage = null
+                }
+            )
+            LoginPage.DELIVERY -> DeliveryExecutiveDashboardScreen(
+                displayName = session.displayName,
+                onLogout = {
+                    AuthApi.clearSession()
+                    authenticatedSession = null
+                    activeDashboard = null
+                    selectedPage = null
+                }
+            )
+        }
+    } else if (currentPage == null) {
         HomeScreen(
             onAdminClick = { selectedPage = LoginPage.ADMIN },
             onSubscriberClick = { selectedPage = LoginPage.SUBSCRIBER },
@@ -83,8 +124,121 @@ fun RKNandiniV2App() {
     } else {
         RoleLoginScreen(
             page = currentPage,
-            onBackToHome = { selectedPage = null }
+            onBackToHome = { selectedPage = null },
+            onLoginSuccess = {
+                authenticatedSession = it
+                activeDashboard = currentPage
+                selectedPage = null
+            }
         )
+    }
+}
+
+@Composable
+private fun AdminDashboardScreen(
+    displayName: String,
+    onLogout: () -> Unit
+) {
+    DashboardShell(
+        title = "ADMIN DASHBOARD",
+        displayName = displayName,
+        modules = listOf(
+            "Customer Management",
+            "Recharge Requests",
+            "Delivery Management",
+            "Reports"
+        ),
+        onLogout = onLogout
+    )
+}
+
+@Composable
+private fun SubscriberDashboardScreen(
+    displayName: String,
+    onLogout: () -> Unit
+) {
+    DashboardShell(
+        title = "SUBSCRIBER DASHBOARD",
+        displayName = displayName,
+        modules = listOf(
+            "My Subscription",
+            "Wallet & Recharge",
+            "Daily Consumption",
+            "Order History"
+        ),
+        onLogout = onLogout
+    )
+}
+
+@Composable
+private fun DeliveryExecutiveDashboardScreen(
+    displayName: String,
+    onLogout: () -> Unit
+) {
+    DashboardShell(
+        title = "DELIVERY EXECUTIVE DASHBOARD",
+        displayName = displayName,
+        modules = listOf(
+            "Assigned Deliveries",
+            "Customer Details",
+            "Delivery Status",
+            "Delivery History"
+        ),
+        onLogout = onLogout
+    )
+}
+
+@Composable
+private fun DashboardShell(
+    title: String,
+    displayName: String,
+    modules: List<String>,
+    onLogout: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        horizontalAlignment = Alignment.Start
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall
+        )
+        Text(
+            text = "TEST MODE • UI PREVIEW ONLY",
+            color = LoginBlue,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        Text(
+            text = "Welcome, $displayName",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(top = 16.dp, bottom = 12.dp)
+        )
+
+        modules.forEach { module ->
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 5.dp)
+            ) {
+                Text(
+                    text = module,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(18.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Button(
+            onClick = onLogout,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("LOGOUT")
+        }
     }
 }
 
@@ -161,7 +315,8 @@ private fun HomeScreen(
 @Composable
 private fun RoleLoginScreen(
     page: LoginPage,
-    onBackToHome: () -> Unit
+    onBackToHome: () -> Unit,
+    onLoginSuccess: (AuthApi.LoginResult) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -200,19 +355,38 @@ private fun RoleLoginScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                RoleLoginForm()
+                RoleLoginForm(
+
+                    onLoginSuccess = onLoginSuccess,
+                    expectedRole = when (page) {
+
+                        LoginPage.ADMIN -> "ADMIN"
+
+                        LoginPage.SUBSCRIBER -> "SUBSCRIBER"
+
+                        LoginPage.DELIVERY -> "DELIVERY_EXECUTIVE"
+
+                    }
+
+                )
             }
         }
     }
 }
 
 @Composable
-private fun RoleLoginForm() {
+private fun RoleLoginForm(
+    expectedRole: String,
+    onLoginSuccess: (AuthApi.LoginResult) -> Unit
+) {
     var mobileNumber by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     var passwordTouched by remember { mutableStateOf(false) }
+    var loginLoading by remember { mutableStateOf(false) }
+    var loginMessage by remember { mutableStateOf<String?>(null) }
+    var loginError by remember { mutableStateOf(false) }
     val mobileInvalid = mobileNumber.isNotEmpty() && mobileNumber.length != 10
     val passwordInvalid = passwordTouched && password.isBlank()
 
@@ -307,8 +481,36 @@ private fun RoleLoginForm() {
             )
 
             Button(
-                onClick = {},
-                enabled = false,
+                onClick = {
+                    val mobileForLogin = mobileNumber
+                    val passwordForLogin = password
+                    loginLoading = true
+                    loginMessage = null
+
+                    Thread {
+                        try {
+                            val result = LoginProvider.login(
+                                mobileNumber = mobileForLogin,
+                                password = passwordForLogin,
+                                expectedRole = expectedRole
+                            )
+                            Handler(Looper.getMainLooper()).post {
+                                loginLoading = false
+                                onLoginSuccess(result)
+                                loginError = false
+                                loginMessage = "Welcome, ${result.displayName}. Login successful."
+                            }
+                        } catch (error: Exception) {
+                            Handler(Looper.getMainLooper()).post {
+                                loginLoading = false
+                                loginError = true
+                                loginMessage = error.message ?: "Unable to connect to the server."
+                            }
+                        }
+                    }.start()
+                },
+                enabled = mobileNumber.length == 10 &&
+                    password.isNotBlank() && !loginLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
@@ -320,17 +522,19 @@ private fun RoleLoginForm() {
                 )
             ) {
                 Text(
-                    text = "LOGIN",
+                    text = if (loginLoading) "PLEASE WAIT..." else "LOGIN",
                     fontWeight = FontWeight.Bold
                 )
             }
 
-            Text(
-                text = "Sign-in will be enabled when authentication is connected.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF667085),
-                textAlign = TextAlign.Center
-            )
+            loginMessage?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (loginError) Color(0xFFB42318) else Color(0xFF16803C),
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }
