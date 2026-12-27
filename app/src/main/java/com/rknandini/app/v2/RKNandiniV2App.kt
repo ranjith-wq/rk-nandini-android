@@ -3,6 +3,9 @@ package com.rknandini.app.v2
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -195,49 +198,212 @@ private fun DashboardShell(
     modules: List<String>,
     onLogout: () -> Unit
 ) {
-    Column(
+    val moduleIcons = listOf("👥", "💳", "🚚", "📊")
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
-        horizontalAlignment = Alignment.Start
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF0754C8),
+                        Color(0xFFEAF3FF),
+                        Color(0xFFD8E9FF)
+                    )
+                )
+            )
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall
-        )
-        Text(
-            text = "TEST MODE • UI PREVIEW ONLY",
-            color = LoginBlue,
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(top = 8.dp)
-        )
-        Text(
-            text = "Welcome, $displayName",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(top = 16.dp, bottom = 12.dp)
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 18.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 28.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(Color.White, RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "RN",
+                        color = Color(0xFF0754C8),
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
 
-        modules.forEach { module ->
+                Text(
+                    "R K   N A N D I N I   2.0",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 14.dp)
+                )
+            }
+
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 27.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+
+            Text(
+                text = "●  TEST MODE  •  UI PREVIEW ONLY   ◉",
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .padding(top = 14.dp, bottom = 26.dp)
+                    .background(
+                        Color(0xFF1685F5),
+                        RoundedCornerShape(30.dp)
+                    )
+                    .padding(horizontal = 14.dp, vertical = 9.dp)
+            )
+
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 5.dp)
+                    .padding(bottom = 22.dp)
+                    .shadow(10.dp, RoundedCornerShape(22.dp)),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = Color.White
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Welcome,",
+                            color = Color(0xFF64748B),
+                            fontSize = 16.sp
+                        )
+                        Text(
+                            text = "$displayName 👋",
+                            color = Color(0xFF071B49),
+                            fontSize = 23.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                        Text(
+                            "Here's what's happening today.",
+                            color = Color(0xFF64748B),
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                    Text("👨‍💼", fontSize = 43.sp)
+                }
+            }
+
+            modules.forEachIndexed { index, module ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                        .shadow(7.dp, RoundedCornerShape(19.dp)),
+                    shape = RoundedCornerShape(19.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color(0xFF0862D5)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 19.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .background(
+                                    Color(0xFF1679F5),
+                                    RoundedCornerShape(15.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                moduleIcons.getOrElse(index) { "📌" },
+                                fontSize = 27.sp
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 14.dp)
+                        ) {
+                            Text(
+                                module,
+                                color = Color.White,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                when (index) {
+                                    0 -> "View and manage records"
+                                    1 -> "Review and process details"
+                                    2 -> "Track and manage activities"
+                                    else -> "Insights and performance reports"
+                                },
+                                color = Color(0xFFDCEBFF),
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(top = 5.dp)
+                            )
+                        }
+
+                        Text(
+                            "›",
+                            color = Color.White,
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = onLogout,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 18.dp, bottom = 18.dp)
+                    .height(58.dp)
+                    .shadow(7.dp, RoundedCornerShape(30.dp)),
+                shape = RoundedCornerShape(30.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF0754C8)
+                )
             ) {
                 Text(
-                    text = module,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(18.dp)
+                    "⇥  LOGOUT",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Button(
-            onClick = onLogout,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("LOGOUT")
+            Text(
+                text = "RK NANDINI 2.0  •  ${title.removeSuffix(" DASHBOARD").replace(" ", " ").lowercase().replaceFirstChar { it.uppercase() }} Panel",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp),
+                color = Color(0xFF526B91),
+                textAlign = TextAlign.Center,
+                fontSize = 13.sp
+            )
         }
     }
 }
