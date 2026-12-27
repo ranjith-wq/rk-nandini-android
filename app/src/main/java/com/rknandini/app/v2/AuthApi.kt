@@ -7,7 +7,7 @@ import java.net.URL
 
 object AuthApi {
 
-    private const val BASE_URL = "http://127.0.0.1:8080"
+    private const val BASE_URL = "https://rknandini-api.duckdns.org"
     @Volatile
     var accessToken: String? = null
         private set

@@ -35,6 +35,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -142,17 +143,30 @@ private fun AdminDashboardScreen(
     displayName: String,
     onLogout: () -> Unit
 ) {
-    DashboardShell(
-        title = "ADMIN DASHBOARD",
-        displayName = displayName,
-        modules = listOf(
-            "Customer Management",
-            "Recharge Requests",
-            "Delivery Management",
-            "Reports"
-        ),
-        onLogout = onLogout
-    )
+    var selectedModule by remember { mutableStateOf<String?>(null) }
+
+    if (selectedModule == "Customer Management") {
+        CustomerManagementScreen(
+            onBack = { selectedModule = null }
+        )
+    } else if (selectedModule == "Recharge Requests") {
+        RechargeRequestsScreen(
+            onBack = { selectedModule = null }
+        )
+    } else {
+        DashboardShell(
+            title = "ADMIN DASHBOARD",
+            displayName = displayName,
+            modules = listOf(
+                "Customer Management",
+                "Recharge Requests",
+                "Delivery Management",
+                "Reports"
+            ),
+            onLogout = onLogout,
+            onModuleClick = { selectedModule = it }
+        )
+    }
 }
 
 @Composable
@@ -160,17 +174,26 @@ private fun SubscriberDashboardScreen(
     displayName: String,
     onLogout: () -> Unit
 ) {
-    DashboardShell(
-        title = "SUBSCRIBER DASHBOARD",
-        displayName = displayName,
-        modules = listOf(
-            "My Subscription",
-            "Wallet & Recharge",
-            "Daily Consumption",
-            "Order History"
-        ),
-        onLogout = onLogout
-    )
+    var selectedModule by remember { mutableStateOf<String?>(null) }
+
+    if (selectedModule == "Wallet & Recharge") {
+        SubscriberWalletScreen(
+            onBack = { selectedModule = null }
+        )
+    } else {
+        DashboardShell(
+            title = "SUBSCRIBER DASHBOARD",
+            displayName = displayName,
+            modules = listOf(
+                "My Subscription",
+                "Wallet & Recharge",
+                "Daily Consumption",
+                "Order History"
+            ),
+            onLogout = onLogout,
+            onModuleClick = { selectedModule = it }
+        )
+    }
 }
 
 @Composable
@@ -196,7 +219,8 @@ private fun DashboardShell(
     title: String,
     displayName: String,
     modules: List<String>,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onModuleClick: (String) -> Unit = {}
 ) {
     val moduleIcons = listOf("👥", "💳", "🚚", "📊")
 
@@ -314,7 +338,8 @@ private fun DashboardShell(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 8.dp)
-                        .shadow(7.dp, RoundedCornerShape(19.dp)),
+                        .shadow(7.dp, RoundedCornerShape(19.dp))
+                        .clickable { onModuleClick(module) },
                     shape = RoundedCornerShape(19.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = Color(0xFF0862D5)
@@ -405,6 +430,340 @@ private fun DashboardShell(
                 fontSize = 13.sp
             )
         }
+    }
+}
+
+
+@Composable
+private fun CustomerManagementScreen(
+    onBack: () -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var submittedSearch by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf("All") }
+    var customers by remember { mutableStateOf<List<CustomerApi.Customer>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val filters = listOf("All", "Apartment", "Individual")
+    val latestRequestId = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+
+    val loadCustomers: (String, String) -> Unit = { filter, query ->
+        val requestId = latestRequestId.incrementAndGet()
+        isLoading = true
+        errorMessage = null
+
+        Thread {
+            try {
+                val type = when (filter) {
+                    "Apartment" -> "APARTMENT"
+                    "Individual" -> "INDIVIDUAL"
+                    else -> null
+                }
+                val result = CustomerApi.getCustomers(type, query)
+
+                Handler(Looper.getMainLooper()).post {
+                    if (latestRequestId.get() != requestId) return@post
+                    customers = result
+                    isLoading = false
+                    errorMessage = null
+                }
+            } catch (error: Exception) {
+                Handler(Looper.getMainLooper()).post {
+                    if (latestRequestId.get() != requestId) return@post
+                    isLoading = false
+                    errorMessage = error.message ?: "Unable to load customer records."
+                }
+            }
+        }.start()
+    }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        loadCustomers(selectedFilter, submittedSearch)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF0754C8),
+                        Color(0xFFEAF3FF),
+                        Color(0xFFD8E9FF)
+                    )
+                )
+            )
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = onBack,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White
+                )
+            ) {
+                Text("‹  BACK", color = Color(0xFF0754C8))
+            }
+            Text(
+                "RK NANDINI 2.0",
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 12.dp)
+            )
+        }
+
+        Text(
+            "CUSTOMER MANAGEMENT",
+            color = Color.White,
+            fontSize = 23.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+        Text(
+            "●  TEST MODE  •  LIVE BACKEND DATA",
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 10.dp, bottom = 20.dp)
+        )
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Text(
+                    "Customer Overview",
+                    color = Color(0xFF071B49),
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (isLoading) "Loading customer records..."
+                    else "${customers.size} customer records loaded",
+                    color = Color(0xFF64748B),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 18.dp),
+            singleLine = true,
+            label = { Text("Search name or mobile number") }
+        )
+
+        Button(
+            onClick = {
+                submittedSearch = searchQuery.trim()
+                loadCustomers(selectedFilter, submittedSearch)
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFF0754C8)
+            )
+        ) {
+            Text("SEARCH CUSTOMERS", color = Color.White)
+        }
+
+        Text(
+            "CUSTOMER TYPE",
+            color = Color(0xFF164477),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 20.dp, bottom = 8.dp)
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            filters.forEach { filter ->
+                Button(
+                    onClick = {
+                        selectedFilter = filter
+                        loadCustomers(filter, submittedSearch)
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (selectedFilter == filter) {
+                            Color(0xFF0754C8)
+                        } else {
+                            Color.White
+                        }
+                    ),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        horizontal = 4.dp,
+                        vertical = 8.dp
+                    )
+                ) {
+                    Text(
+                        filter,
+                        color = if (selectedFilter == filter) {
+                            Color.White
+                        } else {
+                            Color(0xFF0754C8)
+                        },
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+
+        if (isLoading) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Text(
+                    "Loading customers...",
+                    color = Color(0xFF0754C8),
+                    modifier = Modifier.padding(24.dp)
+                )
+            }
+        } else if (errorMessage != null) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Text(
+                        "Customer Data Unavailable",
+                        color = Color(0xFFB42318),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        errorMessage ?: "Unable to load customers.",
+                        color = Color(0xFF64748B),
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                    Button(
+                        onClick = {
+                            loadCustomers(selectedFilter, submittedSearch)
+                        },
+                        modifier = Modifier.padding(top = 12.dp)
+                    ) {
+                        Text("RETRY")
+                    }
+                }
+            }
+        } else if (customers.isEmpty()) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 20.dp),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("👥", fontSize = 42.sp)
+                    Text(
+                        "No Customers Found",
+                        color = Color(0xFF071B49),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                    Text(
+                        "No records match the selected filter or search.",
+                        color = Color(0xFF64748B),
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+            }
+        } else {
+            customers.forEach { customer ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            customer.customerName,
+                            color = Color(0xFF071B49),
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            customer.mobileNumber,
+                            color = Color(0xFF475569),
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                        Text(
+                            customer.customerType,
+                            color = Color(0xFF0754C8),
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                        if (!customer.apartmentName.isNullOrBlank()) {
+                            Text(
+                                customer.apartmentName,
+                                color = Color(0xFF64748B)
+                            )
+                        }
+                        if (!customer.flatNumber.isNullOrBlank()) {
+                            Text(
+                                "Flat: ${customer.flatNumber}",
+                                color = Color(0xFF64748B)
+                            )
+                        }
+                        Text(
+                            if (customer.isActive) "ACTIVE" else "INACTIVE",
+                            color = if (customer.isActive) {
+                                Color(0xFF16803C)
+                            } else {
+                                Color(0xFFB42318)
+                            },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Text(
+            "RK NANDINI 2.0  •  ADMIN PANEL",
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 24.dp, bottom = 18.dp),
+            color = Color(0xFF526B91),
+            textAlign = TextAlign.Center,
+            fontSize = 12.sp
+        )
     }
 }
 
@@ -655,7 +1014,7 @@ private fun RoleLoginForm(
 
                     Thread {
                         try {
-                            val result = LoginProvider.login(
+                            val result = AuthApi.login(
                                 mobileNumber = mobileForLogin,
                                 password = passwordForLogin,
                                 expectedRole = expectedRole
@@ -784,6 +1143,318 @@ private fun LoginBlock(
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center
             )
+        }
+    }
+}
+
+
+@Composable
+private fun RechargeRequestsScreen(onBack: () -> Unit) {
+    var requests by remember {
+        mutableStateOf<List<RechargeApi.RechargeRequest>>(emptyList())
+    }
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var refreshKey by remember { mutableStateOf(0) }
+
+    androidx.compose.runtime.LaunchedEffect(refreshKey) {
+        isLoading = true
+        errorMessage = null
+
+        Thread {
+            val result = runCatching { RechargeApi.getPendingRequests() }
+            Handler(Looper.getMainLooper()).post {
+                result.onSuccess {
+                    requests = it
+                }.onFailure {
+                    errorMessage = it.message ?: "Unable to load recharge requests."
+                }
+                isLoading = false
+            }
+        }.start()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+    ) {
+        Button(onClick = onBack) {
+            Text("Back to Admin Dashboard")
+        }
+
+        Text(
+            text = "RECHARGE REQUESTS",
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(vertical = 16.dp)
+        )
+
+        Button(onClick = { refreshKey++ }, enabled = !isLoading) {
+            Text("Refresh")
+        }
+
+        if (isLoading) {
+            Text("Loading pending requests...")
+        } else if (errorMessage != null) {
+            Text("Error: $errorMessage")
+            Button(onClick = { refreshKey++ }) {
+                Text("Retry")
+            }
+        } else if (requests.isEmpty()) {
+            Text("No pending recharge requests.")
+        } else {
+            Text("Pending requests: ${requests.size}")
+
+            requests.forEach { request ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp)
+                ) {
+                    Text("Request ID: ${request.requestId}", fontWeight = FontWeight.Bold)
+                    Text("Customer ID: ${request.customerId}")
+                    Text("Status: ${request.status}")
+                    Text("Payment Status: ${request.paymentStatus}")
+                    Text("Payment Reference: ${request.paymentReference ?: "Not provided"}")
+                    Text("Created: ${request.createdAt}")
+                    Text("Updated: ${request.updatedAt}")
+                }
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubscriberWalletScreen(onBack: () -> Unit) {
+    var products by remember {
+        mutableStateOf<List<ProductCatalogueApi.Product>>(emptyList())
+    }
+    var balances by remember {
+        mutableStateOf<List<WalletApi.WalletBalance>>(emptyList())
+    }
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var walletError by remember { mutableStateOf<String?>(null) }
+    var refreshKey by remember { mutableStateOf(0) }
+    var rechargeQuantities by remember {
+        mutableStateOf<Map<Long, Int>>(emptyMap())
+    }
+    var isSubmitting by remember { mutableStateOf(false) }
+    var submissionMessage by remember { mutableStateOf<String?>(null) }
+    var rechargeHistory by remember { mutableStateOf<List<SubscriberRechargeApi.RechargeHistoryItem>>(emptyList()) }
+    var historyError by remember { mutableStateOf<String?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(refreshKey) {
+        isLoading = true
+        errorMessage = null
+        walletError = null
+
+        Thread {
+            val catalogueResult = runCatching {
+                ProductCatalogueApi.getProducts()
+            }
+            val walletResult = runCatching {
+                WalletApi.getBalances()
+            }
+
+            val historyResult = runCatching {
+                SubscriberRechargeApi.getRechargeHistory(limit = 20, offset = 0)
+            }
+            Handler(Looper.getMainLooper()).post {
+                catalogueResult.onSuccess {
+                    products = it
+                }.onFailure {
+                    errorMessage = it.message ?: "Unable to load product catalogue."
+                }
+
+                walletResult.onSuccess {
+                    balances = it
+                }.onFailure {
+                    balances = emptyList()
+                    walletError = it.message ?: "Wallet balances unavailable."
+                }
+
+                historyResult.onSuccess {
+                    rechargeHistory = it.items
+                    historyError = null
+                }.onFailure {
+                    rechargeHistory = emptyList()
+                    historyError = it.message ?: "Unable to load recharge history."
+                }
+                isLoading = false
+            }
+        }.start()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+    ) {
+        Button(onClick = onBack) {
+            Text("Back to Subscriber Dashboard")
+        }
+
+        Text(
+            text = "MY WALLET & RECHARGE",
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(vertical = 16.dp)
+        )
+
+        Button(
+            onClick = { refreshKey++ },
+            enabled = !isLoading && !isSubmitting
+        ) {
+            Text("Refresh Catalogue & Wallet")
+        }
+
+        if (isLoading) {
+            Text("Loading products and wallet...")
+        } else if (errorMessage != null) {
+            Text("Catalogue Error: $errorMessage")
+            Button(onClick = { refreshKey++ }) {
+                Text("Retry")
+            }
+        } else {
+            walletError?.let {
+                Text("Wallet information unavailable: $it")
+            }
+
+            Text(
+                text = "Available products: ${products.size}",
+                fontWeight = FontWeight.Bold
+            )
+
+            if (products.isEmpty()) {
+                Text("No active products found in catalogue.")
+            }
+
+            products.forEach { product ->
+                val quantity = rechargeQuantities[product.id] ?: 1
+                val walletBalance = balances.firstOrNull {
+                    it.productId == product.id
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                ) {
+                    Text(
+                        text = "${product.productCode} - ${product.variant}",
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text("Product: ${product.productType}")
+                    Text("Pack: ${product.packSize} ${product.packUnit}")
+                    Text("Price per packet: ₹${product.pricePerPacket}")
+                    Text(
+                        text = walletBalance?.let {
+                            "Available tokens: ${it.balanceTokens}"
+                        } ?: "Wallet balance: Not yet available",
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Text("Recharge quantity: $quantity token(s)")
+
+                    androidx.compose.foundation.layout.Row(
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = {
+                                rechargeQuantities = rechargeQuantities +
+                                    (product.id to (quantity - 1))
+                            },
+                            enabled = quantity > 1 && !isSubmitting
+                        ) {
+                            Text("−")
+                        }
+
+                        Button(
+                            onClick = {
+                                rechargeQuantities = rechargeQuantities +
+                                    (product.id to (quantity + 1))
+                            },
+                            enabled = quantity < 1000 && !isSubmitting
+                        ) {
+                            Text("+")
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            isSubmitting = true
+                            submissionMessage = null
+
+                            Thread {
+                                val result = runCatching {
+                                    SubscriberRechargeApi.submitRecharge(
+                                        listOf(
+                                            SubscriberRechargeApi.RechargeItemInput(
+                                                productId = product.id,
+                                                requestedTokens = quantity
+                                            )
+                                        )
+                                    )
+                                }
+
+                                Handler(Looper.getMainLooper()).post {
+                                    result.onSuccess { submission ->
+                                        submissionMessage =
+                                            "Recharge request #${submission.requestId} submitted. " +
+                                            "Status: ${submission.status}, " +
+                                            "Payment: ${submission.paymentStatus}."
+                                    refreshKey++
+                                    }.onFailure { error ->
+                                        submissionMessage = error.message
+                                            ?: "Unable to submit recharge request."
+                                    }
+                                    isSubmitting = false
+                                }
+                            }.start()
+                        },
+                        enabled = !isSubmitting
+                    ) {
+                        Text("Submit Recharge")
+                    }
+                }
+
+                HorizontalDivider()
+            }
+        }
+
+        if (isSubmitting) {
+            Text("Submitting recharge request...")
+        }
+
+        submissionMessage?.let {
+            Text(it)
+        }
+
+        HorizontalDivider()
+        Text("RECHARGE HISTORY", fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(vertical = 12.dp))
+        historyError?.let {
+            Text("History Error: $it")
+            Button(onClick = { refreshKey++ }) { Text("Retry History") }
+        }
+        if (rechargeHistory.isEmpty() && historyError == null && !isLoading) {
+            Text("No recharge requests found.")
+        }
+        rechargeHistory.forEach { item ->
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                Text("Request #${item.requestId}", fontWeight = FontWeight.Bold)
+                Text("Status: ${item.status}")
+                Text("Payment: ${item.paymentStatus}")
+                Text("Payment reference: ${item.paymentReference ?: "Not available"}")
+                Text("Payment confirmed: ${item.paymentConfirmedAt ?: "Not confirmed"}")
+                Text("Approved by: ${item.approvedBy?.toString() ?: "Not available"}")
+                Text("Created: ${item.createdAt}")
+                Text("Updated: ${item.updatedAt}")
+            }
+            HorizontalDivider()
         }
     }
 }
