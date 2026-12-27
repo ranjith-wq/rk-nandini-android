@@ -145,27 +145,127 @@ private fun AdminDashboardScreen(
 ) {
     var selectedModule by remember { mutableStateOf<String?>(null) }
 
-    if (selectedModule == "Customer Management") {
-        CustomerManagementScreen(
+    when (selectedModule) {
+        "Subscribers List" -> CustomerManagementScreen(
             onBack = { selectedModule = null }
         )
-    } else if (selectedModule == "Recharge Requests") {
-        RechargeRequestsScreen(
+        "Wallet Requests" -> RechargeRequestsScreen(
             onBack = { selectedModule = null }
         )
-    } else {
-        DashboardShell(
+        "Today's Orders" -> AdminModulePreviewScreen(
+            title = "TODAY'S ORDERS",
+            description = "Daily subscriber quantities and consolidated milk preparation totals.",
+            onBack = { selectedModule = null }
+        )
+        "Delivery Assignment" -> AdminModulePreviewScreen(
+            title = "DELIVERY ASSIGNMENT",
+            description = "Assign today's subscriber deliveries to Delivery Executives.",
+            onBack = { selectedModule = null }
+        )
+        "Delivery Routes" -> AdminModulePreviewScreen(
+            title = "DELIVERY ROUTES",
+            description = "Create, edit, reorder and assign flexible daily delivery routes.",
+            onBack = { selectedModule = null }
+        )
+        else -> DashboardShell(
             title = "ADMIN DASHBOARD",
             displayName = displayName,
             modules = listOf(
-                "Customer Management",
-                "Recharge Requests",
-                "Delivery Management",
-                "Reports"
+                "Subscribers List",
+                "Today's Orders",
+                "Wallet Requests",
+                "Delivery Assignment",
+                "Delivery Routes"
             ),
             onLogout = onLogout,
             onModuleClick = { selectedModule = it }
         )
+    }
+}
+
+@Composable
+private fun AdminModulePreviewScreen(
+    title: String,
+    description: String,
+    onBack: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF0754C8),
+                        Color(0xFFEAF3FF),
+                        Color(0xFFD8E9FF)
+                    )
+                )
+            )
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp)
+    ) {
+        Button(
+            onClick = onBack,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.White
+            )
+        ) {
+            Text("‹  BACK", color = Color(0xFF0754C8))
+        }
+
+        Text(
+            "RK NANDINI 2.0",
+            color = Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 20.dp)
+        )
+
+        Text(
+            title,
+            color = Color.White,
+            fontSize = 23.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(top = 18.dp)
+        )
+
+        Text(
+            "●  TEST MODE  •  UI PREVIEW ONLY",
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 10.dp, bottom = 20.dp)
+        )
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = Color.White
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(
+                    title.replace("'", ""),
+                    color = Color(0xFF071B49),
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    description,
+                    color = Color(0xFF526B91),
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+                Text(
+                    "Backend integration pending. No live operation has been performed.",
+                    color = Color(0xFFB45309),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 18.dp)
+                )
+            }
+        }
     }
 }
 
@@ -222,7 +322,11 @@ private fun DashboardShell(
     onLogout: () -> Unit,
     onModuleClick: (String) -> Unit = {}
 ) {
-    val moduleIcons = listOf("👥", "💳", "🚚", "📊")
+    val moduleIcons = if (title == "ADMIN DASHBOARD") {
+        listOf("👥", "🥛", "💳", "🧑‍🔧", "🗺️")
+    } else {
+        listOf("👥", "💳", "🚚", "📊")
+    }
 
     Box(
         modifier = Modifier
@@ -378,11 +482,21 @@ private fun DashboardShell(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                when (index) {
-                                    0 -> "View and manage records"
-                                    1 -> "Review and process details"
-                                    2 -> "Track and manage activities"
-                                    else -> "Insights and performance reports"
+                                if (title == "ADMIN DASHBOARD") {
+                                    when (module) {
+                                        "Subscribers List" -> "View approved subscribers and applications"
+                                        "Today's Orders" -> "Review daily milk quantities and totals"
+                                        "Wallet Requests" -> "Review subscriber recharge requests"
+                                        "Delivery Assignment" -> "Assign daily deliveries to executives"
+                                        else -> "Create and manage flexible delivery routes"
+                                    }
+                                } else {
+                                    when (index) {
+                                        0 -> "View and manage records"
+                                        1 -> "Review and process details"
+                                        2 -> "Track and manage activities"
+                                        else -> "Insights and performance reports"
+                                    }
                                 },
                                 color = Color(0xFFDCEBFF),
                                 fontSize = 13.sp,
@@ -521,7 +635,7 @@ private fun CustomerManagementScreen(
         }
 
         Text(
-            "CUSTOMER MANAGEMENT",
+            "SUBSCRIBERS LIST",
             color = Color.White,
             fontSize = 23.sp,
             fontWeight = FontWeight.ExtraBold
@@ -542,7 +656,7 @@ private fun CustomerManagementScreen(
         ) {
             Column(modifier = Modifier.padding(18.dp)) {
                 Text(
-                    "Customer Overview",
+                    "Subscribers Overview",
                     color = Color(0xFF071B49),
                     fontSize = 19.sp,
                     fontWeight = FontWeight.Bold
