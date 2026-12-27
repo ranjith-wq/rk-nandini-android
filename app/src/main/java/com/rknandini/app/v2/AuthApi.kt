@@ -23,6 +23,23 @@ object AuthApi {
         password: String,
         expectedRole: String
     ): LoginResult {
+        val testMobile = BuildConfig.RK_TEST_MOBILE
+        val testPassword = BuildConfig.RK_TEST_PASSWORD
+        if (
+            BuildConfig.DEBUG &&
+            testMobile.isNotBlank() &&
+            testPassword.isNotBlank() &&
+            mobileNumber.trim() == testMobile.trim() &&
+            password == testPassword
+        ) {
+            accessToken = null
+            return LoginResult(
+                displayName = "RK NANDINI TEST",
+                mobileNumber = mobileNumber.trim(),
+                role = expectedRole
+            )
+        }
+
         val connection = URL("$BASE_URL/api/v1/auth/login")
             .openConnection() as HttpURLConnection
 
