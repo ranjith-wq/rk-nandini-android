@@ -152,9 +152,7 @@ private fun AdminDashboardScreen(
         "Wallet Requests" -> RechargeRequestsScreen(
             onBack = { selectedModule = null }
         )
-        "Today's Orders" -> AdminModulePreviewScreen(
-            title = "TODAY'S ORDERS",
-            description = "Daily subscriber quantities and consolidated milk preparation totals.",
+        "Today's Orders" -> TodayOrdersScreen(
             onBack = { selectedModule = null }
         )
         "Delivery Assignment" -> AdminModulePreviewScreen(
@@ -1570,5 +1568,343 @@ private fun SubscriberWalletScreen(onBack: () -> Unit) {
             }
             HorizontalDivider()
         }
+    }
+}
+
+
+@Composable
+private fun TodayOrdersScreen(onBack: () -> Unit) {
+    var todayOrders by remember {
+        mutableStateOf<OrdersApi.TodayOrders?>(null)
+    }
+    var isLoading by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var refreshKey by remember { mutableStateOf(0) }
+
+    androidx.compose.runtime.LaunchedEffect(refreshKey) {
+        isLoading = true
+        errorMessage = null
+
+        Thread {
+            val result = runCatching { OrdersApi.getTodayOrders() }
+            Handler(Looper.getMainLooper()).post {
+                result.onSuccess {
+                    todayOrders = it
+                }.onFailure {
+                    errorMessage = it.message ?: "Unable to load today's orders."
+                }
+                isLoading = false
+            }
+        }.start()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF0754C8),
+                        Color(0xFFEAF3FF),
+                        Color(0xFFD8E9FF)
+                    )
+                )
+            )
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = onBack,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White
+                )
+            ) {
+                Text("‹  BACK", color = Color(0xFF0754C8))
+            }
+            Text(
+                "RK NANDINI 2.0",
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 12.dp)
+            )
+        }
+
+        Text(
+            "TODAY'S ORDERS",
+            color = Color.White,
+            fontSize = 23.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+        Text(
+            "●  LIVE BACKEND DATA",
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
+        )
+
+        Button(
+            onClick = { refreshKey++ },
+            enabled = !isLoading,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFF0754C8)
+            )
+        ) {
+            Text("REFRESH TODAY'S ORDERS", color = Color.White)
+        }
+
+        if (isLoading) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Text(
+                    "Loading today's orders...",
+                    color = Color(0xFF0754C8),
+                    modifier = Modifier.padding(22.dp)
+                )
+            }
+        } else if (errorMessage != null) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Text(
+                        "Orders Unavailable",
+                        color = Color(0xFFB42318),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        errorMessage ?: "Unable to load orders.",
+                        color = Color(0xFF64748B),
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                    Button(
+                        onClick = { refreshKey++ },
+                        modifier = Modifier.padding(top = 10.dp)
+                    ) {
+                        Text("RETRY")
+                    }
+                }
+            }
+        } else {
+            val data = todayOrders
+
+            if (data != null) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 14.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color.White
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text(
+                            "ORDERS OVERVIEW",
+                            color = Color(0xFF071B49),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Date: ${data.date}",
+                            color = Color(0xFF64748B),
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                        Text(
+                            "Subscribers: ${data.subscriberCount}",
+                            color = Color(0xFF0754C8),
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                        Text(
+                            "Schedules: ${data.scheduleCount}",
+                            color = Color(0xFF0754C8),
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                }
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 14.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color.White
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            "CONSOLIDATED MILK TOTALS",
+                            color = Color(0xFF071B49),
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        if (data.consolidatedTotals.isEmpty()) {
+                            Text(
+                                "No scheduled product quantities.",
+                                color = Color(0xFF64748B),
+                                modifier = Modifier.padding(top = 10.dp)
+                            )
+                        } else {
+                            data.consolidatedTotals.forEach { total ->
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    color = Color(0xFFE2E8F0)
+                                )
+                                Text(
+                                    "${total.productType} ${total.variant} • ${total.packSize}${total.packUnit}",
+                                    color = Color(0xFF334155),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "${total.totalQuantity} packets",
+                                    color = Color(0xFF0754C8),
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    "SUBSCRIBER ORDERS",
+                    color = Color(0xFF164477),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 20.dp, bottom = 4.dp)
+                )
+
+                if (data.orders.isEmpty()) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = Color.White
+                        )
+                    ) {
+                        Text(
+                            "No orders scheduled for today.",
+                            color = Color(0xFF64748B),
+                            modifier = Modifier.padding(20.dp)
+                        )
+                    }
+                } else {
+                    data.orders.forEach { order ->
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = Color.White
+                            ),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(
+                                    order.customerName,
+                                    color = Color(0xFF071B49),
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    order.mobileNumber,
+                                    color = Color(0xFF475569),
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                                Text(
+                                    order.customerType,
+                                    color = Color(0xFF0754C8),
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(top = 5.dp)
+                                )
+
+                                order.apartmentName?.let {
+                                    Text(it, color = Color(0xFF64748B))
+                                }
+                                order.flatNumber?.let {
+                                    Text("Flat: $it", color = Color(0xFF64748B))
+                                }
+                                order.address?.let {
+                                    Text(it, color = Color(0xFF64748B))
+                                }
+
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    color = Color(0xFFE2E8F0)
+                                )
+
+                                Text(
+                                    "Assignment: ${order.assignmentStatus ?: "Not assigned"}",
+                                    color = Color(0xFF0754C8),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "Delivery Executive: ${order.deliveryExecutiveName ?: "Not assigned"}",
+                                    color = Color(0xFF475569),
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+
+                                order.items.forEach { item ->
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                        color = Color(0xFFE2E8F0)
+                                    )
+                                    Text(
+                                        "${item.productType} ${item.variant} • ${item.packSize}${item.packUnit}",
+                                        color = Color(0xFF334155),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        "Scheduled: ${item.scheduledQuantity} packets",
+                                        color = Color(0xFF475569)
+                                    )
+                                    Text(
+                                        "Delivered: ${item.deliveredQuantity?.let { "$it packets" } ?: "Pending"}",
+                                        color = if (item.deliveredQuantity == null) {
+                                            Color(0xFFB7791F)
+                                        } else {
+                                            Color(0xFF16803C)
+                                        },
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Text(
+            "RK NANDINI 2.0  •  ADMIN PANEL",
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 24.dp, bottom = 18.dp),
+            color = Color(0xFF526B91),
+            textAlign = TextAlign.Center,
+            fontSize = 12.sp
+        )
     }
 }
